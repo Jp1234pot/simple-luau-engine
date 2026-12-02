@@ -132,7 +132,7 @@ function resolveStringRef(
   if (index === 0) return undefined;
   if (index > stringTable.length) {
     throw new Error(
-      `Invalid input: string table index ${index} out of range in ${context} (table size: ${stringTable.length})`
+      `Invalid string table index ${index} out of range in ${context} (table size: ${stringTable.length})`
     );
   }
   return stringTable[index - 1];
@@ -148,7 +148,7 @@ function accumulateChecked(
   const next = current + delta;
   if (!Number.isSafeInteger(next) || next > limit) {
     throw new Error(
-      `Resource exhaustion: ${label} (${next}) in proto_${protoId} exceeds aggregate limit (${limit})`
+      `Resource exhaustion: proto_${protoId} ${label} (${next}) exceeds aggregate limit (${limit})`
     );
   }
   return next;
@@ -240,7 +240,7 @@ export function parseLuauBytecode(
   const stringCount = reader.readVarInt();
   if (stringCount > limits.maxStringCount) {
     throw new Error(
-      `Resource exhaustion: string table count (${stringCount}) exceeds limit (${limits.maxStringCount})`
+      `Resource exhaustion: String table count (${stringCount}) exceeds limit (${limits.maxStringCount})`
     );
   }
 
@@ -281,7 +281,7 @@ export function parseLuauBytecode(
   const protoCount = reader.readVarInt();
   if (protoCount === 0 || protoCount > limits.maxProtoCount) {
     throw new Error(
-      `Resource exhaustion: prototype count (${protoCount}) out of allowed range (1..${limits.maxProtoCount})`
+      `Resource exhaustion: Prototype count (${protoCount}) out of allowed range (1..${limits.maxProtoCount})`
     );
   }
 
@@ -322,7 +322,7 @@ export function parseLuauBytecode(
     const sizeCode = reader.readVarInt();
     if (sizeCode > limits.maxInstructionsPerProto) {
       throw new Error(
-        `Resource exhaustion: instruction count (${sizeCode}) in proto_${id} exceeds maxInstructionsPerProto (${limits.maxInstructionsPerProto})`
+        `Resource exhaustion: Instruction count (${sizeCode}) in proto_${id} exceeds maxInstructionsPerProto (${limits.maxInstructionsPerProto})`
       );
     }
     totalInstructions = accumulateChecked(
@@ -479,7 +479,7 @@ export function parseLuauBytecode(
       const childId = reader.readVarInt();
       if (childId >= protoCount) {
         throw new Error(
-          `Invalid input: child prototype ID ${childId} in proto_${id} out of range (protoCount=${protoCount})`
+          `Invalid child prototype ID ${childId} in proto_${id} out of range (protoCount=${protoCount})`
         );
       }
       if (childId === id) {

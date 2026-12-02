@@ -256,7 +256,7 @@ export class BinaryReader {
   private ensure(length: number): void {
     if (length > this.remaining) {
       throw new Error(
-        `Invalid input: unexpected end of input at offset ${this.offset} (needed ${length} byte(s), remaining ${this.remaining})`
+        `Invalid input: Unexpected end of input at offset ${this.offset} (needed ${length} byte(s), remaining ${this.remaining})`
       );
     }
   }

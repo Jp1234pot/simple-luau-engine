@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "cli": "vite build --ssr src/cli.ts --outDir dist-cli && node dist-cli/cli.js"
   },
   "dependencies": {
     "typescript": "^5.7.3"
