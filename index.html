@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Simple Luau Engine — Bytecode Workbench</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --panel: #162033;
+      --panel-elev: #1e293b;
+      --border: #283548;
+      --border-strong: #3b4d6b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      height: 100%;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Top Bar */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1rem;
+      padding: 0.7rem 1.25rem;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .brand-badge {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 0.2rem 0.5rem;
+      border-radius: 5px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    .brand small {
+      display: block;
+      color: var(--muted);
+      font-size: 0.78rem;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+    }
+
+    .btn,
+    label.file-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 0.4rem 0.75rem;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+      user-select: none;
+    }
+
+    .btn-primary {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+    }
+
+    .btn:hover:not(:disabled),
+    label.file-btn:hover {
+      background: var(--panel-elev);
+      border-color: var(--accent);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn:focus-visible,
+    label.file-btn:focus-within,
+    input:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    /* Metadata Telemetry Strip */
+    .meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem 1.25rem;
+      padding: 0.5rem 1.25rem;
+      background: #0e1626;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .meta-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .meta-item strong {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .pill {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      padding: 0.1rem 0.45rem;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--panel);
+      color: var(--muted);
+    }
+
+    .pill.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.1); }
+    .pill.warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.1); }
+    .pill.err { color: var(--err); border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); }
+
+    /* Main Workbench */
+    .workbench {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 230px minmax(0, 1fr) minmax(0, 1fr);
+      gap: 0.75rem;
+      padding: 0.75rem 1.25rem;
+    }
+
+    .workbench.drag-over {
+      outline: 2px dashed var(--accent);
+      outline-offset: -6px;
+      background: rgba(56, 189, 248, 0.04);
+    }
+
+    @media (max-width: 1100px) {
+      .workbench {
+        grid-template-columns: 200px minmax(0, 1fr);
+        grid-template-rows: 1fr 1fr;
+      }
+      .proto-sidebar {
+        grid-row: span 2;
+      }
+    }
+
+    @media (max-width: 780px) {
+      body {
+        overflow: auto;
+      }
+      .workbench {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto minmax(300px, 1fr) minmax(300px, 1fr);
+        overflow: visible;
+      }
+      .proto-sidebar {
+        grid-row: auto;
+        max-height: 180px;
+      }
+    }
+
+    .pane {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .pane-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.55rem 0.85rem;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+
+    .pane-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    .mini-btn {
+      background: var(--panel);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 0.2rem 0.5rem;
+      font-size: 0.74rem;
+      cursor: pointer;
+    }
+
+    .mini-btn:hover:not(:disabled) {
+      color: var(--text);
+      border-color: var(--accent);
+    }
+
+    .mini-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .search-box {
+      padding: 0.45rem 0.65rem;
+      border-bottom: 1px solid var(--border);
+      background: #0f172a;
+    }
+
+    .search-input {
+      width: 100%;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 0.32rem 0.55rem;
+      font-size: 0.78rem;
+      font-family: var(--sans);
+    }
+
+    .search-input::placeholder {
+      color: var(--dim);
+    }
+
+    .proto-list {
+      list-style: none;
+      margin: 0;
+      padding: 0.35rem;
+      overflow-y: auto;
+      flex: 1;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+    }
+
+    .proto-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.4rem 0.55rem;
+      border-radius: 5px;
+      color: var(--muted);
+      cursor: pointer;
+      border: 1px solid transparent;
+    }
+
+    .proto-item:hover {
+      background: var(--panel-elev);
+      color: var(--text);
+    }
+
+    .proto-item.active {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.35);
+      color: var(--text);
+    }
+
+    .proto-meta {
+      font-size: 0.7rem;
+      color: var(--dim);
+    }
+
+    pre {
+      margin: 0;
+      padding: 0.85rem 1rem;
+      overflow: auto;
+      flex: 1;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      line-height: 1.5;
+      white-space: pre;
+      tab-size: 2;
+      color: #e2e8f0;
+    }
+
+    /* Diagnostics Drawer */
+    .diagnostics {
+      margin: 0 1.25rem 0.9rem;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .diag-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.45rem 0.85rem;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      font-size: 0.82rem;
+      font-weight: 600;
+    }
+
+    #out-warnings {
+      padding: 0.55rem 0.85rem;
+      max-height: 110px;
+      overflow-y: auto;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+
+    .warning-item {
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      margin: 0.2rem 0;
+    }
+
+    .sev-info { color: var(--accent); }
+    .sev-warning { color: var(--warn); }
+    .sev-error { color: var(--err); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">LUAU BC</span>
+      <div>
+        <h1>Simple Luau Engine</h1>
+        <small>Static Luau bytecode analyzer, disassembler &amp; pseudocode lifter</small>
+      </div>
+    </div>
+
+    <div class="controls">
+      <label class="file-btn btn-primary">
+        <span>Upload .luac / .json</span>
+        <input id="file-input" type="file" accept=".luac,.bin,.json,.txt" aria-label="Upload Luau bytecode or JSON file" />
+      </label>
+      <button id="btn-sample-luac" class="btn" type="button">Load Sample .luac</button>
+      <button id="btn-sample-json" class="btn" type="button">Load sample.json</button>
+      <button id="btn-export-disasm" class="btn" type="button" disabled>Export Disassembly</button>
+      <button id="btn-export-pseudo" class="btn" type="button" disabled>Export Pseudocode</button>
+    </div>
+  </header>
+
+  <div id="meta-bar" class="meta-bar" aria-live="polite">
+    <span class="meta-item">Format: <strong id="meta-format">—</strong></span>
+    <span class="meta-item">Version: <strong id="meta-version">—</strong></span>
+    <span class="meta-item">Prototypes: <strong id="meta-protos">0</strong></span>
+    <span class="meta-item">Confidence: <strong id="meta-confidence">—</strong> <span id="meta-conf-pill" class="pill">STATIC</span></span>
+    <span class="meta-item">Input: <strong id="meta-file">none</strong></span>
+  </div>
+
+  <main class="workbench" id="dropzone">
+    <aside class="pane proto-sidebar" aria-label="Bytecode Prototypes">
+      <div class="pane-header">
+        <span>Prototypes</span>
+        <span id="proto-count-badge" class="pill">0</span>
+      </div>
+      <div class="search-box">
+        <input id="proto-filter" class="search-input" type="search" placeholder="Filter proto or constant..." aria-label="Filter prototypes" />
+      </div>
+      <ul id="proto-list" class="proto-list">
+        <li class="proto-item active" data-proto="main">
+          <span>main_chunk</span>
+          <span class="proto-meta">entry</span>
+        </li>
+      </ul>
+    </aside>
+
+    <section class="pane" aria-labelledby="hdr-disasm">
+      <div class="pane-header">
+        <span id="hdr-disasm">Disassembly &amp; CFG</span>
+        <div class="pane-actions">
+          <button id="btn-copy-disasm" class="mini-btn" type="button" disabled>Copy</button>
+        </div>
+      </div>
+      <pre id="out-disasm">Upload or drop a .luac / .json file, or load a sample to inspect bytecode instructions and CFG blocks.</pre>
+    </section>
+
+    <section class="pane" aria-labelledby="hdr-pseudo">
+      <div class="pane-header">
+        <span id="hdr-pseudo">Pseudocode (Best-Effort)</span>
+        <div class="pane-actions">
+          <button id="btn-copy-pseudo" class="mini-btn" type="button" disabled>Copy</button>
+        </div>
+      </div>
+      <pre id="out-pseudo">-- Lifted Luau pseudocode will appear here.</pre>
+    </section>
+  </main>
+
+  <section class="diagnostics" aria-labelledby="hdr-warnings">
+    <div class="diag-header">
+      <span id="hdr-warnings">Analysis Diagnostics &amp; Warnings</span>
+      <button id="btn-clear-diag" class="mini-btn" type="button">Clear</button>
+    </div>
+    <div id="out-warnings" aria-live="polite">No diagnostics yet.</div>
+  </section>
+
+  <script>
+    (() => {
+      const dropzone = document.getElementById("dropzone");
+      const fileInput = document.getElementById("file-input");
+      const outDisasm = document.getElementById("out-disasm");
+      const outPseudo = document.getElementById("out-pseudo");
+      const outWarnings = document.getElementById("out-warnings");
+      const protoFilter = document.getElementById("proto-filter");
+      const protoList = document.getElementById("proto-list");
+      const btnCopyDisasm = document.getElementById("btn-copy-disasm");
+      const btnCopyPseudo = document.getElementById("btn-copy-pseudo");
+      const btnExportDisasm = document.getElementById("btn-export-disasm");
+      const btnExportPseudo = document.getElementById("btn-export-pseudo");
+      const btnClearDiag = document.getElementById("btn-clear-diag");
+      const confEl = document.getElementById("meta-confidence");
+      const confPill = document.getElementById("meta-conf-pill");
+
+      function syncActionStates() {
+        const hasDisasm = outDisasm.textContent.trim().length > 0 && !outDisasm.textContent.startsWith("Upload or drop");
+        const hasPseudo = outPseudo.textContent.trim().length > 0 && !outPseudo.textContent.startsWith("-- Lifted Luau pseudocode");
+        btnCopyDisasm.disabled = !hasDisasm;
+        btnExportDisasm.disabled = !hasDisasm;
+        btnCopyPseudo.disabled = !hasPseudo;
+        btnExportPseudo.disabled = !hasPseudo;
+
+        const c = (confEl.textContent || "").toLowerCase();
+        confPill.className = "pill";
+        if (c.includes("high")) {
+          confPill.textContent = "HIGH";
+          confPill.classList.add("ok");
+        } else if (c.includes("med")) {
+          confPill.textContent = "MED";
+          confPill.classList.add("warn");
+        } else if (c.includes("low")) {
+          confPill.textContent = "LOW";
+          confPill.classList.add("err");
+        } else {
+          confPill.textContent = "STATIC";
+        }
+      }
+
+      function downloadText(filename, content) {
+        const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+
+      btnCopyDisasm.addEventListener("click", () => navigator.clipboard?.writeText(outDisasm.textContent || ""));
+      btnCopyPseudo.addEventListener("click", () => navigator.clipboard?.writeText(outPseudo.textContent || ""));
+      btnExportDisasm.addEventListener("click", () => downloadText("disassembly.luau.txt", outDisasm.textContent || ""));
+      btnExportPseudo.addEventListener("click", () => downloadText("pseudocode.luau", outPseudo.textContent || ""));
+      btnClearDiag.addEventListener("click", () => { outWarnings.textContent = "No diagnostics yet."; });
+
+      protoFilter.addEventListener("input", () => {
+        const q = protoFilter.value.trim().toLowerCase();
+        for (const li of protoList.querySelectorAll(".proto-item")) {
+          li.style.display = li.textContent.toLowerCase().includes(q) ? "" : "none";
+        }
+      });
+
+      ["dragenter", "dragover"].forEach((ev) => {
+        dropzone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          dropzone.classList.add("drag-over");
+        });
+      });
+
+      ["dragleave", "drop"].forEach((ev) => {
+        dropzone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          dropzone.classList.remove("drag-over");
+        });
+      });
+
+      dropzone.addEventListener("drop", (e) => {
+        const file = e.dataTransfer?.files?.[0];
+        if (!file) return;
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        fileInput.files = dt.files;
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+
+      const observer = new MutationObserver(syncActionStates);
+      observer.observe(outDisasm, { childList: true, characterData: true, subtree: true });
+      observer.observe(outPseudo, { childList: true, characterData: true, subtree: true });
+      observer.observe(confEl, { childList: true, characterData: true, subtree: true });
+      syncActionStates();
+    })();
+  </script>
+
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>
