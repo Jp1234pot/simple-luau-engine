@@ -1,0 +1,31 @@
+import { describe, expect, it } from "vitest";
+import { analyzeInput } from "../src/core/pipeline";
+
+describe("analyzeInput pipeline", () => {
+  it("analyzes Luau v4 bytecode into disassembly and pseudocode", () => {
+    const luacV4 = new Uint8Array([
+      0x04, 0x01, 0x01, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x01,
+      0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
+      0x04, 0x00, 0x2a, 0x00,
+      0x16, 0x00, 0x02, 0x00,
+      0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00
+    ]);
+
+    const res = analyzeInput(luacV4);
+    expect(res.format).toBe("luau-v4");
+    expect(res.version).toBe(4);
+    expect(res.prototypes).toHaveLength(1);
+    expect(res.disassembly).toContain("LOADN");
+    expect(res.pseudocode).toContain("local v0 = 42");
+    expect(res.pseudocode).toContain("return v0");
+    expect(res.confidence).toBeGreaterThan(0.8);
+  });
+
+  it("reports unsupported Lua 5.x bytecode without guessing", () => {
+    const lua51 = new Uint8Array([0x1b, 0x4c, 0x75, 0x61, 0x51, 0x00]);
+    const res = analyzeInput(lua51);
+    expect(res.format).toBe("standard-lua-5x");
+    expect(res.prototypes).toHaveLength(0);
+    expect(res.warnings.some((w) => w.severity === "error")).toBe(true);
+  });
+});
