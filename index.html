@@ -480,19 +480,19 @@
         btnCopyPseudo.disabled = !hasPseudo;
         btnExportPseudo.disabled = !hasPseudo;
 
-        const c = (confEl.textContent || "").toLowerCase();
+        const confidence = Number.parseFloat(confEl.textContent || "0");
+
         confPill.className = "pill";
-        if (c.includes("high")) {
+
+        if (confidence >= 80) {
           confPill.textContent = "HIGH";
           confPill.classList.add("ok");
-        } else if (c.includes("med")) {
+        } else if (confidence >= 50) {
           confPill.textContent = "MED";
           confPill.classList.add("warn");
-        } else if (c.includes("low")) {
+        } else {
           confPill.textContent = "LOW";
           confPill.classList.add("err");
-        } else {
-          confPill.textContent = "STATIC";
         }
       }
 
