@@ -1,5 +1,5 @@
 import type { Prototype } from "../core/types";
-import type { IRExpr, IRStmt } from "./ir";
+import type { IRExpr, IRStmt, RegisterRange } from "./ir";
 import { liftPrototypeToIR } from "./lifter";
 
 function renderExpr(expr: IRExpr): string {
@@ -19,7 +19,11 @@ function renderExpr(expr: IRExpr): string {
     case "unop":
       return `${expr.op}${renderExpr(expr.operand)}`;
     case "index":
-      if (expr.key.kind === "literal" && typeof expr.key.value === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(expr.key.value)) {
+      if (
+        expr.key.kind === "literal" &&
+        typeof expr.key.value === "string" &&
+        /^[A-Za-z_][A-Za-z0-9_]*$/.test(expr.key.value)
+      ) {
         return `${renderExpr(expr.table)}.${expr.key.value}`;
       }
       return `${renderExpr(expr.table)}[${renderExpr(expr.key)}]`;
@@ -30,48 +34,95 @@ function renderExpr(expr: IRExpr): string {
   }
 }
 
+function renderRange(startReg: number, range: RegisterRange): string {
+  if (range.kind === "to-top") {
+    return `v${startReg}..top`;
+  }
+
+  if (range.count === 0) {
+    return "none";
+  }
+
+  if (range.count === 1) {
+    return `v${startReg}`;
+  }
+
+  return `v${startReg}..v${startReg + range.count - 1}`;
+}
+
 function renderStmt(stmt: IRStmt): string {
   switch (stmt.kind) {
     case "assign": {
       const prefix = /^v\d+$/.test(stmt.target) ? "local " : "";
       return `${prefix}${stmt.target} = ${renderExpr(stmt.value)}`;
     }
+
     case "call": {
-      const args: string[] = [];
-      const start = stmt.isMethod ? stmt.funcReg + 2 : stmt.funcReg + 1;
-      const count = stmt.argCount < 0 ? 1 : stmt.argCount;
-      const actualCount = stmt.isMethod ? Math.max(0, count - 1) : count;
-      for (let i = 0; i < actualCount; i++) {
-        args.push(`v${start + i}`);
+      const argsStart = stmt.funcReg + (stmt.isMethod ? 2 : 1);
+
+      if (stmt.argumentRange.kind === "to-top") {
+        return `CALL v${stmt.funcReg}, args=${renderRange(argsStart, stmt.argumentRange)}, results=${renderRange(stmt.funcReg, stmt.resultRange)}`;
       }
-      if (stmt.argCount < 0) args.push("...");
+
+      const totalArgs = stmt.argumentRange.count;
+      const actualArgs = stmt.isMethod
+        ? Math.max(0, totalArgs - 1)
+        : totalArgs;
+
+      const args: string[] = [];
+      for (let i = 0; i < actualArgs; i++) {
+        args.push(`v${argsStart + i}`);
+      }
 
       const callExpr = stmt.isMethod
-        ? `v${stmt.funcReg + 1}:${stmt.methodName}(${args.join(", ")})`
+        ? `v${stmt.funcReg + 1}:${stmt.methodName ?? "method"}(${args.join(", ")})`
         : `v${stmt.funcReg}(${args.join(", ")})`;
 
-      if (stmt.retCount === 0) {
+      if (stmt.resultRange.kind === "to-top") {
+        return `CALL v${stmt.funcReg}, args=${renderRange(argsStart, stmt.argumentRange)}, results=${renderRange(stmt.funcReg, stmt.resultRange)}`;
+      }
+
+      if (stmt.resultRange.count === 0) {
         return callExpr;
       }
-      if (stmt.retCount < 0) {
-        return `local v${stmt.funcReg} = ${callExpr}`;
+
+      const results: string[] = [];
+      for (let i = 0; i < stmt.resultRange.count; i++) {
+        results.push(`v${stmt.funcReg + i}`);
       }
-      const rets: string[] = [];
-      for (let i = 0; i < stmt.retCount; i++) {
-        rets.push(`v${stmt.funcReg + i}`);
-      }
-      return `local ${rets.join(", ")} = ${callExpr}`;
+
+      return `local ${results.join(", ")} = ${callExpr}`;
     }
+
+    case "getvarargs":
+      return `GETVARARGS ${renderRange(stmt.startReg, stmt.valueRange)}`;
+
     case "return":
-      return stmt.values.length > 0
-        ? `return ${stmt.values.map(renderExpr).join(", ")}`
-        : "return";
+      if (stmt.valueRange.kind === "to-top") {
+        return `RETURN ${renderRange(stmt.startReg, stmt.valueRange)}`;
+      }
+
+      if (stmt.valueRange.count === 0) {
+        return "return";
+      }
+
+      if (stmt.valueRange.count === 1) {
+        return `return v${stmt.startReg}`;
+      }
+
+      return `return ${Array.from(
+        { length: stmt.valueRange.count },
+        (_, i) => `v${stmt.startReg + i}`
+      ).join(", ")}`;
+
     case "jump":
       return stmt.isBackEdge
         ? `-- loop jumpback -> PC ${stmt.target}`
         : `-- goto PC ${stmt.target}`;
+
     case "condjump":
       return `-- if ${stmt.condition} then goto PC ${stmt.target}`;
+
     case "comment":
       return `-- ${stmt.text}`;
   }
@@ -87,16 +138,20 @@ export function emitPseudocode(prototypes: Prototype[]): string {
   for (const proto of prototypes) {
     const ir = liftPrototypeToIR(proto);
     const params: string[] = [];
+
     for (let i = 0; i < ir.numParams; i++) {
       params.push(`v${i}`);
     }
+
     if (ir.isVararg) params.push("...");
 
     const lines: string[] = [];
     lines.push(`local function ${ir.name}(${params.join(", ")})`);
+
     for (const stmt of ir.statements) {
       lines.push(`  ${renderStmt(stmt)}`);
     }
+
     lines.push("end");
     blocks.push(lines.join("\n"));
   }
