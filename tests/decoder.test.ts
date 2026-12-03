@@ -24,6 +24,33 @@ describe("decodeWords", () => {
     expect(v5.get(81)?.name).toBe("IDIV");
     expect(v5.get(71)?.name).toBe("SUBRK");
   });
+
+  it("calculates D-format jump targets independently of AUX size", () => {
+    const registry = new OpcodeRegistry([
+      { code: 1, name: "JUMP", encoding: "AD", controlFlow: "jump" },
+      { code: 2, name: "JUMPIFEQ", encoding: "AD", auxWords: 1, controlFlow: "conditional" }
+    ]);
+
+    const decoded = decodeWords([
+      0x00010001, // JUMP: PC 0, D = 1
+      0x00010002, // JUMPIFEQ: PC 1, D = 1
+      0,           // AUX word
+      0            // Next instruction
+    ], registry);
+
+    expect(decoded[0].target).toBe(2);
+    expect(decoded[1].target).toBe(3);
+  });
+
+  it("calculates E-format jump targets", () => {
+    const registry = new OpcodeRegistry([
+      { code: 1, name: "JUMPX", encoding: "E", controlFlow: "jump" }
+    ]);
+
+    const decoded = decodeWords([0x00000101, 0], registry);
+
+    expect(decoded[0].target).toBe(2);
+  });
 });
 
 describe("jump target regression", () => {
