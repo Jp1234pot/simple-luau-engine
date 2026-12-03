@@ -136,6 +136,7 @@ export function liftPrototypeToIR(proto: Prototype): IRPrototype {
       const isMethod = pendingNamecall !== null && pendingNamecall.targetReg === a;
       const methodName = isMethod ? pendingNamecall!.methodName : undefined;
       pendingNamecall = null;
+
       statements.push({
         kind: "call",
         pc: ins.pc,
