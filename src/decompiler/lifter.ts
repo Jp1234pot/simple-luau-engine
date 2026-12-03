@@ -136,22 +136,38 @@ export function liftPrototypeToIR(proto: Prototype): IRPrototype {
       const isMethod = pendingNamecall !== null && pendingNamecall.targetReg === a;
       const methodName = isMethod ? pendingNamecall!.methodName : undefined;
       pendingNamecall = null;
+
       statements.push({
         kind: "call",
         pc: ins.pc,
         funcReg: a,
-        argCount: b === 0 ? -1 : b - 1,
-        retCount: c === 0 ? -1 : c - 1,
+        argumentRange: b === 0
+          ? { kind: "to-top" }
+          : { kind: "fixed", count: b - 1 },
+        resultRange: c === 0
+          ? { kind: "to-top" }
+          : { kind: "fixed", count: c - 1 },
         isMethod,
         methodName
       });
+    } else if (ins.name === "GETVARARGS") {
+      statements.push({
+        kind: "getvarargs",
+        pc: ins.pc,
+        startReg: a,
+        valueRange: b === 0
+          ? { kind: "to-top" }
+          : { kind: "fixed", count: b - 1 }
+      });
     } else if (ins.name === "RETURN") {
-      const count = b === 0 ? 1 : b - 1;
-      const values: IRExpr[] = [];
-      for (let i = 0; i < count; i++) {
-        values.push(reg(a + i));
-      }
-      statements.push({ kind: "return", pc: ins.pc, values });
+      statements.push({
+        kind: "return",
+        pc: ins.pc,
+        startReg: a,
+        valueRange: b === 0
+          ? { kind: "to-top" }
+          : { kind: "fixed", count: b - 1 }
+      });
     } else if (ins.name in BIN_OP_MAP) {
       statements.push({
         kind: "assign",
