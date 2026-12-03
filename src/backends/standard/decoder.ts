@@ -235,7 +235,14 @@ export function decodeWords(
       spec.controlFlow === "conditional"
     ) {
       const displacement = spec.encoding === "E" ? e : d;
-      instruction.target = pc + size + displacement;
+      instruction.target = pc + 1 + displacement;
+    } else if (
+      ["FASTCALL", "FASTCALL1", "FASTCALL2", "FASTCALL2K", "FASTCALL3"].includes(spec.name) &&
+      c !== undefined
+    ) {
+      instruction.target = pc + c + 2;
+    } else if (spec.name === "LOADB" && c !== undefined && c > 0) {
+      instruction.target = pc + 1 + c;
     }
 
     result.push(instruction);
