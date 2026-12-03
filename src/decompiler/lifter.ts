@@ -1,4 +1,4 @@
-import type { Constant, Instruction, Prototype } from "../core/types";
+for type { Constant, Instruction, Prototype } from "../core/types";
 import type { IRExpr, IRPrototype, IRStmt } from "./ir";
 
 function reg(index: number): IRExpr {
@@ -42,7 +42,11 @@ export function liftPrototypeToIR(proto: Prototype): IRPrototype {
   let pendingNamecall: { targetReg: number; methodName: string } | null = null;
 
   for (const ins of proto.instructions) {
-    const a = ins.a ?? 0;
+  if (pendingNamecall && ins.name !== "CALL") {
+    pendingNamecall = null;
+  }
+
+  const a = ins.a ?? 0;
     const b = ins.b ?? 0;
     const c = ins.c ?? 0;
     const d = ins.d ?? 0;
@@ -88,8 +92,43 @@ export function liftPrototypeToIR(proto: Prototype): IRPrototype {
       statements.push({ kind: "assign", pc: ins.pc, target: `v${b}.${key}`, value: reg(a) });
     } else if (ins.name === "NEWTABLE" || ins.name === "DUPTABLE") {
       statements.push({ kind: "assign", pc: ins.pc, target: `v${a}`, value: { kind: "table", entries: [] } });
-    } else if (ins.name === "NEWCLOSURE" || ins.name === "DUPCLOSURE") {
-      statements.push({ kind: "assign", pc: ins.pc, target: `v${a}`, value: { kind: "closure", protoId: d } });
+    } else if (ins.name === "NEWCLOSURE") {
+  const child = proto.children[d];
+
+  if (!child) {
+    statements.push({
+      kind: "comment",
+      pc: ins.pc,
+      text: `NEWCLOSURE references missing child prototype ${d}`
+    });
+  } else {
+    statements.push({
+      kind: "assign",
+      pc: ins.pc,
+      target: `v${a}`,
+      value: { kind: "closure", protoId: child.id }
+    });
+  }
+} else if (ins.name === "DUPCLOSURE") {
+  const closureConstant = k[d];
+
+  if (
+    closureConstant?.kind !== "closure" ||
+    typeof closureConstant.raw !== "number"
+  ) {
+    statements.push({
+      kind: "comment",
+      pc: ins.pc,
+      text: `DUPCLOSURE references invalid closure constant K(${d})`
+    });
+  } else {
+    statements.push({
+      kind: "assign",
+      pc: ins.pc,
+      target: `v${a}`,
+      value: { kind: "closure", protoId: closureConstant.raw }
+    });
+  }
     } else if (ins.name === "NAMECALL") {
       const methodName = String(k[ins.aux[0] ?? 0]?.value ?? "method");
       pendingNamecall = { targetReg: a, methodName };
