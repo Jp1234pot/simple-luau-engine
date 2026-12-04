@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { buildCFG } from "../src/analysis/cfg";
-import { decodeWords } from "../src/backends/standard/decoder";
+import {
+  decodeWords,
+  validateJumpTargets
+} from "../src/backends/standard/decoder";
 import { getOpcodeRegistryForVersion } from "../src/core/registry";
 import type { Instruction } from "../src/core/types";
 
@@ -173,5 +176,123 @@ describe("decoded bytecode to CFG integration", () => {
     expect(decoded[0].name).toBe("FASTCALL");
     expect(decoded[0].target).toBe(4);
     expect(blocks.find(block => block.start === 0)?.successors).toEqual([4, 1]);
+  });
+});
+
+
+describe("CFG boundary and topology", () => {
+  const registry = getOpcodeRegistryForVersion(6);
+
+  const abc = (opcode: number, c = 0) =>
+    ((c & 0xff) << 24) | (opcode & 0xff);
+
+  const ad = (opcode: number, d: number) =>
+    (((d & 0xffff) << 16) | (opcode & 0xff)) >>> 0;
+
+  it("handles empty bytecode", () => {
+    const decoded = decodeWords([], registry);
+
+    expect(decoded).toEqual([]);
+    expect(buildCFG(decoded)).toEqual([]);
+  });
+
+  it("handles a single RETURN instruction", () => {
+    const decoded = decodeWords([22], registry);
+    const blocks = buildCFG(decoded);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].start).toBe(0);
+    expect(blocks[0].successors).toEqual([]);
+  });
+
+  it("warns about out-of-range targets and creates no CFG edge", () => {
+    const words = [
+      ad(23, 50), // JUMP to PC 51
+      22          // RETURN
+    ];
+
+    const decoded = decodeWords(words, registry);
+    const warnings = validateJumpTargets(decoded, words.length);
+    const blocks = buildCFG(decoded);
+
+    expect(decoded[0].target).toBe(51);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].message).toContain("Out-of-bounds");
+    expect(blocks.find(block => block.start === 0)?.successors).toEqual([]);
+  });
+
+  it("warns when a jump lands inside an AUX word", () => {
+    const words = [
+      ad(23, 1), // JUMP to PC 2
+      abc(7),    // GETGLOBAL at PC 1, followed by AUX at PC 2
+      0,         // AUX word
+      22         // RETURN at PC 3
+    ];
+
+    const decoded = decodeWords(words, registry);
+    const warnings = validateJumpTargets(decoded, words.length);
+    const blocks = buildCFG(decoded);
+
+    expect(decoded.map(ins => ins.pc)).toEqual([0, 1, 3]);
+    expect(decoded[0].target).toBe(2);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].message).toContain("lands inside AUX word");
+    expect(blocks.find(block => block.start === 0)?.successors).toEqual([]);
+  });
+
+  it("allows multiple branches to converge on the same block", () => {
+    const decoded = decodeWords([
+      ad(25, 3), // JUMPIF from PC 0 to PC 4
+      ad(25, 2), // JUMPIF from PC 1 to PC 4
+      0,         // NOP
+      0,         // NOP
+      22         // RETURN
+    ], registry);
+
+    const blocks = buildCFG(decoded);
+
+    expect(blocks.find(block => block.start === 0)?.successors).toEqual([4, 1]);
+    expect(blocks.find(block => block.start === 1)?.successors).toEqual([4, 2]);
+    expect(blocks.find(block => block.start === 4)).toBeDefined();
+  });
+
+  it("preserves loop back-edges", () => {
+    const decoded = decodeWords([
+      ad(25, 1),  // JUMPIF from PC 0 to PC 2
+      0,          // NOP
+      ad(23, -3)  // JUMP from PC 2 back to PC 0
+    ], registry);
+
+    const blocks = buildCFG(decoded);
+
+    expect(blocks.find(block => block.start === 0)?.successors).toEqual([2, 1]);
+    expect(blocks.find(block => block.start === 2)?.successors).toEqual([0]);
+  });
+
+  it("keeps unreachable blocks represented in the CFG", () => {
+    const decoded = decodeWords([
+      ad(23, 1), // JUMP from PC 0 to PC 2
+      22,        // RETURN at PC 1, unreachable
+      22         // RETURN at PC 2
+    ], registry);
+
+    const blocks = buildCFG(decoded);
+    const reachable = new Set<number>();
+    const pending = [blocks[0].start];
+
+    while (pending.length > 0) {
+      const current = pending.pop()!;
+      if (reachable.has(current)) continue;
+
+      reachable.add(current);
+
+      const block = blocks.find(item => item.start === current);
+      if (block) pending.push(...block.successors);
+    }
+
+    expect(blocks.map(block => block.start)).toEqual([0, 1, 2]);
+    expect(reachable.has(0)).toBe(true);
+    expect(reachable.has(1)).toBe(false);
+    expect(reachable.has(2)).toBe(true);
   });
 });
