@@ -86,9 +86,9 @@ describe("LOADB skip target regression", () => {
   it("calculates the skip target from C", () => {
     const registry = new OpcodeRegistry([
       { code: 0, name: "NOP", encoding: "ABC", controlFlow: "next" },
-      { code: 3, name: "LOADB", encoding: "ABC", controlFlow: "next" }
-    ]);
+      { code: 3, name: "LOADB", encoding: "ABC", controlFlow: "skip" }
 
+    ]);
     const decoded = decodeWords([
       0x02000003,
       0,
@@ -102,7 +102,7 @@ describe("LOADB skip target regression", () => {
 
   it("does not assign a skip target when C is zero", () => {
     const registry = new OpcodeRegistry([
-      { code: 3, name: "LOADB", encoding: "ABC", controlFlow: "next" }
+      { code: 3, name: "LOADB", encoding: "ABC", controlFlow: "skip" }
     ]);
 
     const decoded = decodeWords([0x00000003], registry);
@@ -125,7 +125,7 @@ describe("FASTCALL target regression", () => {
         name: String(name),
         encoding: "ABC",
         auxWords: Number(auxWords),
-        controlFlow: "next"
+        controlFlow: "fastcall"
       }
     ]);
 

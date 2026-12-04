@@ -32,11 +32,15 @@ export function buildCFG(
       leaders.add(ins.target);
     }
 
-    if (
-      ins.target !== undefined ||
-      ins.name === "RETURN"
-    ) {
-      if (next) leaders.add(next.pc);
+    const endsBlock =
+      ins.controlFlow === "jump" ||
+      ins.controlFlow === "conditional" ||
+      ins.controlFlow === "return" ||
+      ins.controlFlow === "fastcall" ||
+      (ins.controlFlow === "skip" && ins.target !== undefined);
+
+    if (endsBlock && next) {
+      leaders.add(next.pc);
     }
   }
 
@@ -70,21 +74,54 @@ export function buildCFG(
     const last = block.instructions.at(-1)!;
     const next = blocks[i + 1];
 
-    if (
-      last.target !== undefined &&
-      blockByStart.has(last.target)
-    ) {
-      block.successors.push(last.target);
-    }
+    const addTarget = () => {
+      if (
+        last.target !== undefined &&
+        blockByStart.has(last.target)
+      ) {
+        block.successors.push(last.target);
+      }
+    };
 
-    if (
-      last.name !== "RETURN" &&
-      last.name !== "JUMP" &&
-      last.name !== "JUMPX" &&
-      next &&
-      !block.successors.includes(next.start)
-    ) {
-      block.successors.push(next.start);
+    const addFallthrough = () => {
+      if (
+        next &&
+        !block.successors.includes(next.start)
+      ) {
+        block.successors.push(next.start);
+      }
+    };
+
+    switch (last.controlFlow) {
+      case "jump":
+        addTarget();
+        break;
+
+      case "conditional":
+        addTarget();
+        addFallthrough();
+        break;
+
+      case "return":
+        break;
+
+      case "skip":
+        if (last.target !== undefined) {
+          addTarget();
+        } else {
+          addFallthrough();
+        }
+        break;
+
+      case "fastcall":
+        addTarget();
+        addFallthrough();
+        break;
+
+      case "next":
+      default:
+        addFallthrough();
+        break;
     }
   }
 

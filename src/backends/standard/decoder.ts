@@ -19,7 +19,9 @@ const VALID_CONTROL_FLOW: ReadonlySet<ControlFlowKind> = new Set([
   "next",
   "jump",
   "conditional",
-  "return"
+  "return",
+  "skip",
+  "fastcall"
 ]);
 
 export function validateOpcodeSpec(spec: OpcodeSpec): void {
@@ -215,8 +217,21 @@ export function decodeWords(
       name: spec.name,
       encoding: spec.encoding,
       aux,
-      size
+      size,
+      controlFlow: spec.controlFlow
     };
+
+    if (
+      spec.controlFlow === "jump" ||
+      spec.controlFlow === "conditional"
+    ) {
+      const displacement = spec.encoding === "E" ? e : d;
+      instruction.target = pc + 1 + displacement;
+    } else if (spec.controlFlow === "fastcall" && c !== undefined) {
+      instruction.target = pc + c + 2;
+    } else if (spec.controlFlow === "skip" && c !== undefined && c > 0) {
+      instruction.target = pc + 1 + c;
+    }
 
     if (spec.encoding === "ABC") {
       Object.assign(instruction, { a, b, c });
@@ -228,21 +243,6 @@ export function decodeWords(
 
     if (spec.encoding === "E") {
       Object.assign(instruction, { e });
-    }
-
-    if (
-      spec.controlFlow === "jump" ||
-      spec.controlFlow === "conditional"
-    ) {
-      const displacement = spec.encoding === "E" ? e : d;
-      instruction.target = pc + 1 + displacement;
-    } else if (
-      ["FASTCALL", "FASTCALL1", "FASTCALL2", "FASTCALL2K", "FASTCALL3"].includes(spec.name) &&
-      c !== undefined
-    ) {
-      instruction.target = pc + c + 2;
-    } else if (spec.name === "LOADB" && c !== undefined && c > 0) {
-      instruction.target = pc + 1 + c;
     }
 
     result.push(instruction);

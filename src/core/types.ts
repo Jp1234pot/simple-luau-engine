@@ -1,6 +1,6 @@
 export type Encoding = "ABC" | "AD" | "E" | "RAW";
 
-export type ControlFlowKind = "next" | "jump" | "conditional" | "return";
+export type ControlFlowKind = "next" | "jump" | "conditional" | "return" | "skip" | "fastcall";
 
 export interface OpcodeSpec {
   code: number;
@@ -25,6 +25,7 @@ export interface Instruction {
   e?: number;
   aux: number[];
   size: number;
+  controlFlow?: ControlFlowKind;
   target?: number;
 }
 
