@@ -169,11 +169,21 @@ function instructionNodes(
     if (!nodes.has(item.pc)) {
       addWarning(diagnostics, "error", `Semantic bundle at PC ${item.pc} has no matching executable CFG instruction`, `PC ${item.pc}`);
     }
+    if (item.raw.pc !== item.pc) {
+      addWarning(diagnostics, "error", `Semantic bundle PC does not match its raw instruction PC`, `PC ${item.pc}`);
+    }
     if (item.kind === "closure") {
+      let expectedPC = item.raw.pc + item.raw.size;
       for (const capture of item.captures ?? []) {
-        if (!capture.isCaptureSlot || capture.captureOwnerPC !== item.pc) {
-          addWarning(diagnostics, "error", `Closure bundle at PC ${item.pc} contains a foreign capture descriptor`, `PC ${capture.pc}`);
+        if (!capture.isCaptureSlot || capture.captureOwnerPC !== item.pc || capture.pc !== expectedPC) {
+          addWarning(diagnostics, "error", `Closure bundle at PC ${item.pc} contains a missing, displaced, or foreign capture descriptor`, `PC ${capture.pc}`);
         }
+        for (const register of [capture.b ?? 0]) {
+          if (register < 0 || register >= (prototype.maxStackSize ?? 0)) {
+            addWarning(diagnostics, "error", `Capture source register ${register} exceeds maxStackSize`, `PC ${capture.pc}`);
+          }
+        }
+        expectedPC += capture.size;
       }
     }
     if (item.kind === "fastcall") {
@@ -182,6 +192,13 @@ function instructionNodes(
       }
       if (!item.fallbackSpan || item.fallbackSpan.end < item.fallbackSpan.start) {
         addWarning(diagnostics, "error", `FASTCALL bundle at PC ${item.pc} has an invalid fallback span`, `PC ${item.pc}`);
+      } else if (item.pairedCall) {
+        if (item.pairedCall.pc < item.fallbackSpan.start || item.pairedCall.pc >= item.fallbackSpan.end) {
+          addWarning(diagnostics, "error", `Paired CALL at PC ${item.pairedCall.pc} lies outside its FASTCALL fallback span`, `PC ${item.pc}`);
+        }
+        if (item.fastSuccessContinuationPC !== item.pairedCall.pc + item.pairedCall.size) {
+          addWarning(diagnostics, "error", `FASTCALL continuation does not follow its paired CALL`, `PC ${item.pc}`);
+        }
       }
     }
   }
@@ -350,6 +367,14 @@ export function analyzeRegisters(
     blockByStart.set(block.start, block);
   }
   for (const block of blocks) {
+    for (let index = 1; index < block.instructions.length; index++) {
+      if (block.instructions[index].pc <= block.instructions[index - 1].pc) {
+        addWarning(diagnostics, "error", `CFG block ${block.id} instructions are not strictly PC-ordered`, `PC ${block.start}`);
+      }
+    }
+    if (block.instructions.length > 0 && block.end !== block.instructions.at(-1)?.pc) {
+      addWarning(diagnostics, "error", `CFG block ${block.id} end does not match its final instruction`, `PC ${block.start}`);
+    }
     for (const successor of block.successors) {
       if (!blockByStart.has(successor)) {
         addWarning(diagnostics, "error", `CFG block ${block.id} references missing successor start ${successor}`, `PC ${block.start}`);
