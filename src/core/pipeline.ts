@@ -248,8 +248,10 @@ export function analyzeInput(
       const vmReport = analyzeVMStructure(proto.instructions);
 
       appendUniqueWarnings(warnings, patternReport.warnings);
+      let semanticInstructions: ReturnType<typeof buildSemanticInstructions>["instructions"] | undefined;
       try {
         const semantic = buildSemanticInstructions(proto, parsed.prototypes);
+        semanticInstructions = semantic.instructions;
         const registerAnalysis = analyzeRegisters(proto, cfg, semantic.instructions);
         const diagnostics = [...semantic.warnings, ...registerAnalysis.diagnostics];
         appendUniqueWarnings(warnings, diagnostics);
@@ -271,6 +273,7 @@ export function analyzeInput(
         prototypeAnalyses.push({
           prototypeId: proto.id,
           blocks: cfg,
+          ...(semanticInstructions ? { semanticInstructions } : {}),
           diagnostics
         });
       }
