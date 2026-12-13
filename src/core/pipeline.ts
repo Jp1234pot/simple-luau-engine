@@ -26,6 +26,8 @@ import { analyzeControlFlowAnomalies } from "../backends/transformed/control-flo
 import { analyzeVMStructure } from "../backends/virtualized/structure-analyzer";
 import { summarizeCustomVMInstructions } from "../backends/virtualized/instruction-model";
 import { buildCFG } from "../analysis/cfg";
+import { buildSemanticInstructions } from "../analysis/luau/semantic-instructions";
+import { analyzeRegisters } from "../analysis/luau/register-analysis";
 import { computeAnalysisConfidence } from "../analysis/confidence";
 import { emitPseudocode } from "../decompiler/pseudocode";
 
@@ -59,6 +61,19 @@ function validateJsonPayload(
   }
 
   return obj as unknown as JsonSamplePayload;
+}
+
+function appendUniqueWarnings(
+  target: AnalysisWarning[],
+  additions: readonly AnalysisWarning[]
+): void {
+  for (const item of additions) {
+    if (!target.some((existing) =>
+      existing.severity === item.severity &&
+      existing.message === item.message &&
+      existing.location === item.location
+    )) target.push(item);
+  }
 }
 
 function makeOversizedResult(message: string): AnalysisResult {
@@ -230,7 +245,19 @@ export function analyzeInput(
       const cfAnomalies = analyzeControlFlowAnomalies(cfg);
       const vmReport = analyzeVMStructure(proto.instructions);
 
-      warnings.push(...patternReport.warnings);
+      appendUniqueWarnings(warnings, patternReport.warnings);
+      try {
+        const semantic = buildSemanticInstructions(proto, parsed.prototypes);
+        const registerAnalysis = analyzeRegisters(proto, cfg, semantic.instructions);
+        appendUniqueWarnings(warnings, [...semantic.warnings, ...registerAnalysis.diagnostics]);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendUniqueWarnings(warnings, [{
+          severity: "error",
+          message: `Luau semantic/register analysis failed: ${message}`,
+          location: proto.name ?? `proto_${proto.id}`
+        }]);
+      }
       if (cfAnomalies.unreachableBlocks.length > 0) {
         hasTransformWarnings = true;
         warnings.push({
