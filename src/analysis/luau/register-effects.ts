@@ -196,10 +196,8 @@ export function getRegisterEffects(
       return effect([fixed(a, a + 3)], [fixed(a, a + 3)], "none");
     case "FORNLOOP":
       return effect([fixed(a, a + 3)], [one(a + 2)]);
-    case "FORGLOOP": {
-      const n = (instruction.aux[0] ?? 0) & 0xff;
+    case "FORGLOOP":
       return effect([fixed(a, a + 3)], [one(a + 2), count(a + 3, "forgloop-result-count")], indirect);
-    }
     case "FORGPREP": case "FORGPREP_INEXT": case "FORGPREP_NEXT":
       return effect([one(a)], [fixed(a, a + 3)], instruction.name === "FORGPREP" ? indirect : "none");
     case "NATIVECALL":
