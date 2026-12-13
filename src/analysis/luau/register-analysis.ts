@@ -124,6 +124,10 @@ function normalizeEffects(
   const writes = new Set<number>();
   for (const range of effects.reads) unionInto(reads, expandRange(range, maxStackSize, diagnostics, location));
   for (const range of effects.writes) unionInto(writes, expandRange(range, maxStackSize, diagnostics, location));
+  if (effects.closeUpvaluesFrom !== undefined &&
+      (!Number.isInteger(effects.closeUpvaluesFrom) || effects.closeUpvaluesFrom < 0 || effects.closeUpvaluesFrom > maxStackSize)) {
+    addWarning(diagnostics, "error", `CLOSEUPVALS threshold ${effects.closeUpvaluesFrom} is outside maxStackSize ${maxStackSize}`, location);
+  }
   return {
     reads,
     writes,
@@ -180,10 +184,16 @@ function instructionNodes(
         if (!capture.isCaptureSlot || capture.captureOwnerPC !== item.pc || capture.pc !== expectedPC) {
           addWarning(diagnostics, "error", `Closure bundle at PC ${item.pc} contains a missing, displaced, or foreign capture descriptor`, `PC ${capture.pc}`);
         }
-        for (const register of [capture.b ?? 0]) {
-          if (register < 0 || register >= (prototype.maxStackSize ?? 0)) {
-            addWarning(diagnostics, "error", `Capture source register ${register} exceeds maxStackSize`, `PC ${capture.pc}`);
-          }
+        const captureKind = capture.a ?? 0;
+        const captureSource = capture.b ?? 0;
+        if ((captureKind === 0 || captureKind === 1) &&
+            (captureSource < 0 || captureSource >= (prototype.maxStackSize ?? 0))) {
+          addWarning(diagnostics, "error", `Capture source register ${captureSource} exceeds maxStackSize`, `PC ${capture.pc}`);
+        } else if (captureKind === 2 &&
+                   (captureSource < 0 || captureSource >= (prototype.numUpvals ?? 0))) {
+          addWarning(diagnostics, "error", `Parent upvalue index ${captureSource} exceeds the prototype upvalue count`, `PC ${capture.pc}`);
+        } else if (captureKind < 0 || captureKind > 2) {
+          addWarning(diagnostics, "error", `Invalid closure capture kind ${captureKind}`, `PC ${capture.pc}`);
         }
         expectedPC += capture.size;
       }
