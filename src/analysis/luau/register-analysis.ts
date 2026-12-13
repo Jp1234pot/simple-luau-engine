@@ -70,7 +70,7 @@ const unionInto = <T>(target: Set<T>, source: Iterable<T>): boolean => {
   return changed;
 };
 const cloneState = (state: ReachingState): ReachingState =>
-  new Map([...state].map(([register, definitions]) => [register, new Set(definitions)]));
+  new Map<number, DefinitionSet>([...state].map(([register, definitions]) => [register, new Set(definitions)] as const));
 
 function addWarning(
   diagnostics: AnalysisWarning[],
@@ -137,7 +137,7 @@ function instructionNodes(
   prototype: Prototype,
   diagnostics: AnalysisWarning[]
 ): Map<number, Node> {
-  const semanticByPC = new Map(semantic.map((item) => [item.pc, item]));
+  const semanticByPC = new Map<number, SemanticInstruction>(semantic.map((item) => [item.pc, item] as const));
   const nodes = new Map<number, Node>();
   const maxStack = prototype.maxStackSize ?? 0;
   for (const block of blocks) {
@@ -406,7 +406,7 @@ export function analyzeRegisters(
     blockDef.set(block.id, defs);
   }
 
-  const liveIn = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set()]));
+  const liveIn = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set<number>()] as const));
   const liveOut = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set()]));
   let livenessIterations = 0;
   let changed = true;
@@ -473,7 +473,7 @@ export function analyzeRegisters(
   }
   if (changed) addWarning(diagnostics, "error", "Open REF-capture fixed-point iteration did not converge");
 
-  const rdIn = new Map<number, ReachingState>(blocks.map((block) => [block.id, new Map()]));
+  const rdIn = new Map<number, ReachingState>(blocks.map((block) => [block.id, new Map<number, DefinitionSet>()] as const));
   const rdOut = new Map<number, ReachingState>(blocks.map((block) => [block.id, new Map()]));
   let reachingIterations = 0;
   const reachingIterationLimit = Math.max(1, blocks.length * (blocks.reduce((total, block) => total + block.instructions.length, 0) + 1) * 2);
