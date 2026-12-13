@@ -358,10 +358,12 @@ export function analyzeRegisters(
   }
 
   const blockByStart = new Map<number, BasicBlock>();
+  const blockIds = new Set<number>();
   for (const block of blocks) {
-    if (blockById.has(block.id) || blockByStart.has(block.start)) {
+    if (blockIds.has(block.id) || blockByStart.has(block.start)) {
       addWarning(diagnostics, "error", `Duplicate CFG block identity/start at block ${block.id}`, `PC ${block.start}`);
     }
+    blockIds.add(block.id);
     blockByStart.set(block.start, block);
   }
   for (const block of blocks) {
