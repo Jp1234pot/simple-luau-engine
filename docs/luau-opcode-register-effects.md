@@ -100,7 +100,7 @@ All ranges must be checked against the prototype's `maxStackSize`. Never silentl
 | 65 | `PREPVARARGS` | — | — | Frame/vararg setup only. A is the fixed parameter count and must agree with prototype metadata. |
 | 66 | `LOADKX` | — | `A` | Defines A from the AUX-indexed constant. |
 | 67 | `JUMPX` | — | — | Unconditional extended control transfer. |
-| 68 | `FASTCALL` | paired CALL argument range | paired CALL result range | Uses argument/result counts and result base from the following CALL. Fast path skips fallback function construction and CALL; fallback path executes them. |
+| 68 | `FASTCALL` | paired CALL arguments `R[CALL.A+1..]` | paired CALL result range beginning at `CALL.A` | Reads argument count and result count from the following CALL. The fast path does not read the CALL function register; it skips fallback function construction and CALL. The fallback path executes them and the CALL then reads its function register and argument range. |
 | 69 | `COVERAGE` | — | — | Updates embedded coverage metadata, not a VM register. |
 | 70 | `CAPTURE` | depends on capture kind | — | Pseudo-instruction consumed by NEWCLOSURE/DUPCLOSURE. See capture rules below; it is not independently executable. |
 | 71 | `SUBRK` | `C` | `A` | Constant B minus register C. v5+. |
@@ -108,7 +108,7 @@ All ranges must be checked against the prototype's `maxStackSize`. Never silentl
 | 73 | `FASTCALL1` | `B` | paired CALL result range | One explicit register argument; result base/count come from following CALL. |
 | 74 | `FASTCALL2` | `B, AUX[0]` | paired CALL result range | Two explicit register arguments; result base/count come from following CALL. |
 | 75 | `FASTCALL2K` | `B` | paired CALL result range | One register argument plus a constant argument; result base/count come from following CALL. |
-| 76 | `FORGPREP` | `R[A..A+2]` | may-write `R[A..A+2]` | Generic iterator setup. Table setup and `__iter` paths can initialize A, A+1, A+2; the metamethod path can invoke user code. |
+| 76 | `FORGPREP` | `A` | may-write `R[A..A+2]` | Generic iterator setup. Table setup and `__iter` paths can initialize A, A+1, A+2; A+1/A+2 are preserved rather than read on the function-generator path. The metamethod path can invoke user code. |
 | 77 | `JUMPXEQKNIL` | `A` | — | Constant comparison; AUX carries NOT flag. |
 | 78 | `JUMPXEQKB` | `A` | — | Constant comparison; AUX carries boolean and NOT flag. |
 | 79 | `JUMPXEQKN` | `A` | — | Constant comparison; AUX carries constant index and NOT flag. |
