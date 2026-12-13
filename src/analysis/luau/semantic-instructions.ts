@@ -51,7 +51,7 @@ function topStateFor(instruction: Instruction): readonly TopStateEffect[] | unde
   switch (instruction.name) {
     case "GETVARARGS":
       return instruction.b === 0
-        ? { kind: "produce-varargs", destination: instruction.a ?? 0, count: "runtime-vararg-count" }
+        ? [{ kind: "produce-varargs", destination: instruction.a ?? 0, count: "runtime-vararg-count" }]
         : undefined;
     case "CALL": {
       const effects: TopStateEffect[] = [];
@@ -65,11 +65,11 @@ function topStateFor(instruction: Instruction): readonly TopStateEffect[] | unde
     }
     case "RETURN":
       return instruction.b === 0
-        ? { kind: "consume-return-values", start: instruction.a ?? 0 }
+        ? [{ kind: "consume-return-values", start: instruction.a ?? 0 }]
         : undefined;
     case "SETLIST":
       return instruction.c === 0
-        ? { kind: "consume-list-values-and-restore-top", start: instruction.b ?? 0 }
+        ? [{ kind: "consume-list-values-and-restore-top", start: instruction.b ?? 0 }]
         : undefined;
     default:
       return undefined;
