@@ -355,22 +355,26 @@ export function bindPrototypeInstructionMetadata(
       const capturePC = instruction.pc + offset;
       const descriptor = byPC.get(capturePC);
 
+      if (owners.has(capturePC)) {
+        warnings.push(warning(
+          "error",
+          `Closure descriptor slot at PC ${capturePC} is claimed by multiple closure instructions`,
+          prototype.name,
+          capturePC
+        ));
+        continue;
+      }
+
+      // Reserve the expected raw word even when malformed. A bad descriptor
+      // must not accidentally become executable code or a legal branch target.
+      owners.set(capturePC, instruction.pc);
+
       if (!descriptor || descriptor.name !== "CAPTURE" || descriptor.size !== 1) {
         warnings.push(warning(
           "error",
           `${instruction.name} at PC ${instruction.pc} requires CAPTURE descriptor at PC ${capturePC}`,
           prototype.name,
           instruction.pc
-        ));
-        continue;
-      }
-
-      if (owners.has(capturePC)) {
-        warnings.push(warning(
-          "error",
-          `CAPTURE descriptor at PC ${capturePC} is claimed by multiple closure instructions`,
-          prototype.name,
-          capturePC
         ));
         continue;
       }
@@ -392,19 +396,23 @@ export function bindPrototypeInstructionMetadata(
         ));
       }
 
-      owners.set(capturePC, instruction.pc);
     }
   }
 
   const instructions = prototype.instructions.map((instruction) => {
     const ownerPC = owners.get(instruction.pc);
-    return ownerPC === undefined
-      ? { ...instruction }
-      : { ...instruction, isCaptureSlot: true, captureOwnerPC: ownerPC };
+    if (ownerPC !== undefined) {
+      return { ...instruction, isCaptureSlot: true, captureOwnerPC: ownerPC };
+    }
+    // Even an orphan CAPTURE is a malformed pseudo-instruction, never a
+    // standalone executable opcode.
+    return instruction.name === "CAPTURE"
+      ? { ...instruction, isCaptureSlot: true }
+      : { ...instruction };
   });
 
   for (const instruction of instructions) {
-    if (instruction.name === "CAPTURE" && !instruction.isCaptureSlot) {
+    if (instruction.name === "CAPTURE" && !owners.has(instruction.pc)) {
       warnings.push(warning(
         "error",
         `Orphan CAPTURE descriptor at PC ${instruction.pc} is not owned by NEWCLOSURE or DUPCLOSURE`,
