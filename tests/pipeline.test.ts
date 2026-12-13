@@ -19,6 +19,10 @@ describe("analyzeInput pipeline", () => {
     expect(res.pseudocode).toContain("local v0 = 42");
     expect(res.pseudocode).toContain("return v0");
     expect(res.confidence).toBeGreaterThan(0.8);
+    expect(res.prototypeAnalyses).toHaveLength(1);
+    expect(res.prototypeAnalyses?.[0].prototypeId).toBe(res.prototypes[0].id);
+    expect(res.prototypeAnalyses?.[0].semanticInstructions?.length).toBeGreaterThan(0);
+    expect(res.prototypeAnalyses?.[0].registerAnalysis?.instructionFacts.length).toBeGreaterThan(0);
   });
 
   it("reports unsupported Lua 5.x bytecode without guessing", () => {
