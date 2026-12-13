@@ -127,16 +127,41 @@ export function buildSemanticInstructions(
         let cursor = instruction.pc + instruction.size;
         for (let index = 0; index < count; index++) {
           const descriptor = byPC.get(cursor);
-          if (!descriptor || !descriptor.isCaptureSlot || descriptor.captureOwnerPC !== instruction.pc) {
+          if (
+            !descriptor ||
+            descriptor.name !== "CAPTURE" ||
+            descriptor.size !== 1 ||
+            descriptor.isCaptureSlot !== true ||
+            descriptor.captureOwnerPC !== instruction.pc
+          ) {
             warnings.push({
               severity: "error",
-              message: `Missing or mismatched capture descriptor ${index} for ${instruction.name} at PC ${instruction.pc}`,
+              message: `Missing, non-CAPTURE, or mismatched capture descriptor ${index} for ${instruction.name} at PC ${instruction.pc}`,
               location: `proto_${prototype.id}:PC ${cursor}`
             });
             break;
           }
-          captures.push(descriptor);
           consumed.add(descriptor.pc);
+          const captureKind = descriptor.a;
+          const source = descriptor.b;
+          const validKind = Number.isInteger(captureKind) && captureKind! >= 0 && captureKind! <= 2;
+          const validSource = Number.isInteger(source) && source! >= 0 &&
+            (captureKind === 2 ? source! < (prototype.numUpvals ?? 0) : source! < (prototype.maxStackSize ?? 0));
+          if (!validKind || !validSource) {
+            warnings.push({
+              severity: "error",
+              message: `Invalid CAPTURE kind/source at PC ${cursor}`,
+              location: `proto_${prototype.id}:PC ${cursor}`
+            });
+          } else if (instruction.name === "DUPCLOSURE" && captureKind === 1) {
+            warnings.push({
+              severity: "error",
+              message: `DUPCLOSURE at PC ${instruction.pc} cannot use LCT_REF capture at PC ${cursor}`,
+              location: `proto_${prototype.id}:PC ${cursor}`
+            });
+          } else {
+            captures.push(descriptor);
+          }
           cursor += descriptor.size;
         }
       }
