@@ -41,10 +41,10 @@ const BIN_OPK_MAP: Record<string, string> = {
 export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis): IRPrototype {
   const statements: IRStmt[] = [];
   const semanticByPC = new Map<number, SemanticInstruction>(
-    (analysis?.semanticInstructions ?? []).map((item) => [item.pc, item])
+    (analysis?.semanticInstructions ?? []).map((item) => [item.pc, item] as const)
   );
   const factsByPC = new Map<number, InstructionRegisterFacts>(
-    (analysis?.registerAnalysis?.instructionFacts ?? []).map((item) => [item.pc, item])
+    (analysis?.registerAnalysis?.instructionFacts ?? []).map((item) => [item.pc, item] as const)
   );
 
   const closureCaptures = (pc: number): IRClosureCapture[] | undefined => {

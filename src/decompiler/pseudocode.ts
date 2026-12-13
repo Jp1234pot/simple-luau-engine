@@ -141,7 +141,7 @@ export function emitPseudocode(
 
   const blocks: string[] = [];
 
-  const analysisByPrototype = new Map(analyses.map((item) => [item.prototypeId, item]));
+  const analysisByPrototype = new Map(analyses.map((item) => [item.prototypeId, item] as const));
 
   for (const proto of prototypes) {
     const ir = liftPrototypeToIR(proto, analysisByPrototype.get(proto.id));
