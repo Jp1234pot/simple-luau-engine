@@ -85,6 +85,7 @@ describe("register-aware IR", () => {
       reachingDefinitions: [0],
       referenceOpenAfterCapture: true
     }]);
+    expect(ir.statements.some((statement) => statement.pc === 2)).toBe(false);
     expect(ir.registerAnalysis?.possiblyOpenRefsOut).toBeDefined();
     expect(ir.registerAnalysis?.safeReuseAfterPC[3]).toContain(1);
   });

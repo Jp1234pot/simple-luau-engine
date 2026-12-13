@@ -1,4 +1,6 @@
 import type { Constant, Instruction, Prototype, PrototypeAnalysis } from "../core/types";
+import type { InstructionRegisterFacts } from "../analysis/luau/register-analysis";
+import type { SemanticInstruction } from "../analysis/luau/semantic-instructions";
 import type { IRClosureCapture, IRExpr, IRPrototype, IRRegisterFacts, IRStmt } from "./ir";
 
 function reg(index: number): IRExpr {
@@ -38,10 +40,10 @@ const BIN_OPK_MAP: Record<string, string> = {
 
 export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis): IRPrototype {
   const statements: IRStmt[] = [];
-  const semanticByPC = new Map(
+  const semanticByPC = new Map<number, SemanticInstruction>(
     (analysis?.semanticInstructions ?? []).map((item) => [item.pc, item])
   );
-  const factsByPC = new Map(
+  const factsByPC = new Map<number, InstructionRegisterFacts>(
     (analysis?.registerAnalysis?.instructionFacts ?? []).map((item) => [item.pc, item])
   );
 
@@ -75,6 +77,8 @@ export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis
   let pendingNamecall: { targetReg: number; methodName: string } | null = null;
 
   for (const ins of proto.instructions) {
+    if (ins.isCaptureSlot) continue;
+
     if (pendingNamecall && ins.name !== "CALL") {
       pendingNamecall = null;
     }
@@ -135,6 +139,7 @@ export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis
           text: `NEWCLOSURE references missing child prototype ${d}`
         });
       } else {
+        const captures = closureCaptures(ins.pc);
         statements.push({
           kind: "assign",
           pc: ins.pc,
@@ -142,7 +147,7 @@ export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis
           value: {
             kind: "closure",
             protoId: child.id,
-            ...(closureCaptures(ins.pc) ? { captures: closureCaptures(ins.pc)! } : {})
+            ...(captures ? { captures } : {})
           }
         });
       }
@@ -159,6 +164,7 @@ export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis
           text: `DUPCLOSURE references invalid closure constant K(${d})`
         });
       } else {
+        const captures = closureCaptures(ins.pc);
         statements.push({
           kind: "assign",
           pc: ins.pc,
@@ -166,7 +172,7 @@ export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis
           value: {
             kind: "closure",
             protoId: closureConstant.raw,
-            ...(closureCaptures(ins.pc) ? { captures: closureCaptures(ins.pc)! } : {})
+            ...(captures ? { captures } : {})
           }
         });
       }
