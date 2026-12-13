@@ -2,6 +2,7 @@ import type {
   AnalysisOptions,
   AnalysisResult,
   AnalysisWarning,
+  PrototypeAnalysis,
   OpcodeSpec,
   Prototype
 } from "./types";
@@ -238,6 +239,7 @@ export function analyzeInput(
 
     let hasTransformWarnings = classification.category === "transformed-luau";
     let suspectedVM = false;
+    const prototypeAnalyses: PrototypeAnalysis[] = [];
 
     for (const proto of parsed.prototypes) {
       const patternReport = analyzeTransformed(proto.instructions);
@@ -249,14 +251,28 @@ export function analyzeInput(
       try {
         const semantic = buildSemanticInstructions(proto, parsed.prototypes);
         const registerAnalysis = analyzeRegisters(proto, cfg, semantic.instructions);
-        appendUniqueWarnings(warnings, [...semantic.warnings, ...registerAnalysis.diagnostics]);
+        const diagnostics = [...semantic.warnings, ...registerAnalysis.diagnostics];
+        appendUniqueWarnings(warnings, diagnostics);
+        prototypeAnalyses.push({
+          prototypeId: proto.id,
+          blocks: cfg,
+          semanticInstructions: semantic.instructions,
+          registerAnalysis,
+          diagnostics
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        appendUniqueWarnings(warnings, [{
+        const diagnostics: AnalysisWarning[] = [{
           severity: "error",
           message: `Luau semantic/register analysis failed: ${message}`,
           location: proto.name ?? `proto_${proto.id}`
-        }]);
+        }];
+        appendUniqueWarnings(warnings, diagnostics);
+        prototypeAnalyses.push({
+          prototypeId: proto.id,
+          blocks: cfg,
+          diagnostics
+        });
       }
       if (cfAnomalies.unreachableBlocks.length > 0) {
         hasTransformWarnings = true;
@@ -282,8 +298,9 @@ export function analyzeInput(
       version: parsed.version,
       prototypes: parsed.prototypes,
       disassembly: disassembleAll(parsed.prototypes),
-      pseudocode: emitPseudocode(parsed.prototypes),
+      pseudocode: emitPseudocode(parsed.prototypes, prototypeAnalyses),
       warnings,
+      prototypeAnalyses,
       confidence: computeAnalysisConfidence(
         classification,
         parsed.prototypes,
