@@ -118,10 +118,10 @@ function fastcallEffects(instruction: Instruction, call: Instruction, fallbackIn
     topState: fallbackParts.some((item) => item.topState === "consume-and-restore-runtime-top") ? "consume-and-restore-runtime-top" : callEffect.topState
   };
   const fastSuccess: RegisterEffects = {
-    ...ordinary,
+    ...callEffect,
     reads: args,
-    writes: ordinary.writes,
-    indirectClobber: "open-ref-upvalues"
+    writes: callEffect.writes,
+    indirectClobber: callEffect.indirectClobber
   };
   return {
     ...EMPTY,
