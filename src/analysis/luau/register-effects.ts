@@ -27,7 +27,6 @@ export interface RegisterEffects {
     | "produce-runtime-top"
     | "consume-and-restore-runtime-top";
   fastSuccess?: RegisterEffects;
-  fallback?: RegisterEffects;
 }
 
 const fixed = (start: number, end: number): RegisterRange => ({ kind: "fixed", start, end });
@@ -68,8 +67,17 @@ function captureEffects(instruction: Instruction, captures: readonly Instruction
   ];
   const capturedStorageReads: RegisterRange[] = [];
   for (const descriptor of captures) {
-    const kind = descriptor.a ?? 0;
-    const source = descriptor.b ?? 0;
+    if (
+      descriptor.name !== "CAPTURE" ||
+      descriptor.size !== 1 ||
+      descriptor.isCaptureSlot !== true ||
+      descriptor.captureOwnerPC !== instruction.pc ||
+      !Number.isInteger(descriptor.a) ||
+      !Number.isInteger(descriptor.b)
+    ) continue;
+    const kind = descriptor.a!;
+    const source = descriptor.b!;
+    if (kind < 0 || kind > 2 || (instruction.name === "DUPCLOSURE" && kind === 1) || source < 0) continue;
     if (kind === 0) ordered.push({ kind: "capture-value", sourceRegister: source, captureKind: kind, range: one(source) });
     else if (kind === 1) {
       ordered.push({ kind: "capture-reference", sourceRegister: source, captureKind: kind, range: one(source) });
@@ -86,7 +94,7 @@ function captureEffects(instruction: Instruction, captures: readonly Instruction
   };
 }
 
-function fastcallEffects(instruction: Instruction, call: Instruction, fallbackInstructions: readonly Instruction[]): RegisterEffects {
+function fastcallEffects(instruction: Instruction, call: Instruction): RegisterEffects {
   const a = call.a ?? 0;
   const args: RegisterRange[] = [];
   switch (instruction.name) {
@@ -100,7 +108,7 @@ function fastcallEffects(instruction: Instruction, call: Instruction, fallbackIn
       args.push(one(instruction.b ?? 0));
       break;
     case "FASTCALL2":
-      args.push(one(instruction.b ?? 0), one(call.aux[0] ?? 0));
+      args.push(one(instruction.b ?? 0), one((instruction.aux[0] ?? 0) & 0xff));
       break;
     case "FASTCALL3": {
       const packed = instruction.aux[0] ?? 0;
@@ -109,26 +117,19 @@ function fastcallEffects(instruction: Instruction, call: Instruction, fallbackIn
     }
   }
   const callEffect = callEffects(call);
-  const fallbackParts = [...fallbackInstructions.map((item) => getRegisterEffects(item)), callEffect];
-  const ordinary: RegisterEffects = {
-    reads: fallbackParts.flatMap((item) => item.reads),
-    writes: fallbackParts.flatMap((item) => item.writes),
-    capturedStorageReads: fallbackParts.flatMap((item) => item.capturedStorageReads),
-    indirectClobber: fallbackParts.some((item) => item.indirectClobber === "open-ref-upvalues") ? "open-ref-upvalues" : "none",
-    topState: fallbackParts.some((item) => item.topState === "consume-and-restore-runtime-top") ? "consume-and-restore-runtime-top" : callEffect.topState
-  };
   const fastSuccess: RegisterEffects = {
     ...callEffect,
     reads: args,
     writes: callEffect.writes,
     indirectClobber: callEffect.indirectClobber
   };
+  // Fallback setup and the paired CALL are analyzed as ordinary CFG instructions.
+  // No aggregate fallback effect is exposed because it would lose instruction order.
   return {
     ...EMPTY,
     fastSuccess,
-    fallback: ordinary,
     indirectClobber: "none",
-    topState: ordinary.topState
+    topState: "none"
   };
 }
 
@@ -140,8 +141,7 @@ function fastcallEffects(instruction: Instruction, call: Instruction, fallbackIn
 export function getRegisterEffects(
   instruction: Instruction,
   semanticCaptures: readonly Instruction[] = [],
-  pairedCall?: Instruction,
-  fallbackSpanInstructions: readonly Instruction[] = []
+  pairedCall?: Instruction
 ): RegisterEffects {
   const a = instruction.a ?? 0;
   const b = instruction.b ?? 0;
@@ -149,7 +149,7 @@ export function getRegisterEffects(
   const indirect: RegisterEffects["indirectClobber"] = "open-ref-upvalues";
 
   if (instruction.name.startsWith("FASTCALL")) {
-    return pairedCall ? fastcallEffects(instruction, pairedCall, fallbackSpanInstructions) : { ...EMPTY };
+    return pairedCall ? fastcallEffects(instruction, pairedCall) : { ...EMPTY };
   }
   if (instruction.name === "CALL") return callEffects(instruction);
   if (instruction.name === "NEWCLOSURE" || instruction.name === "DUPCLOSURE") {
