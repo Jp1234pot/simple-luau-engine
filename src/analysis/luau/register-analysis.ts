@@ -453,7 +453,7 @@ export function analyzeRegisters(
     if (!ownerBlock.successors.includes(bundle.fallbackSpan.start)) {
       addWarning(diagnostics, "error", `FASTCALL at PC ${bundle.pc} is missing its fallback CFG edge`, `PC ${bundle.pc}`);
     }
-    if (!ownerBlock.successors.includes(bundle.fastSuccessContinuationPC)) {
+    if (bundle.fastSuccessContinuationPC === undefined || !ownerBlock.successors.includes(bundle.fastSuccessContinuationPC)) {
       addWarning(diagnostics, "error", `FASTCALL at PC ${bundle.pc} is missing its fast-success CFG edge`, `PC ${bundle.pc}`);
     }
   }
