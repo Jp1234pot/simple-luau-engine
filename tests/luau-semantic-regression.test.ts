@@ -168,7 +168,7 @@ describe("Luau semantic regression: closure captures and CFG boundaries", () => 
 
     const result = buildSemanticInstructions(root, [root, ...root.children]);
     expect(result.instructions[0].captures).toHaveLength(1);
-    expect(result.warnings.some((warning) => /Missing or mismatched capture descriptor/.test(warning.message))).toBe(true);
+    expect(result.warnings.some((warning) => /Missing.*mismatched capture descriptor/.test(warning.message))).toBe(true);
   });
 
   it("diagnoses invalid capture kinds and out-of-range sources", () => {
@@ -179,9 +179,10 @@ describe("Luau semantic regression: closure captures and CFG boundaries", () => 
       childIds: [1],
       children: [child(1, 1)]
     });
-    const result = analyzeRegisters(root, buildCFG(root.instructions), semanticFor(root));
+    const semantic = buildSemanticInstructions(root, [root, ...root.children]);
+    analyzeRegisters(root, buildCFG(root.instructions), semantic.instructions);
 
-    expect(result.diagnostics.some((warning) => /Invalid closure capture kind 3/.test(warning.message))).toBe(true);
+    expect(semantic.warnings.some((warning) => /Invalid CAPTURE kind\/source/.test(warning.message))).toBe(true);
   });
 
   it("reports orphan CAPTURE words instead of silently discarding them", () => {

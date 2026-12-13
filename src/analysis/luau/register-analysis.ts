@@ -224,7 +224,12 @@ function instructionNodes(
         }
         const captureKind = capture.a;
         const captureSource = capture.b;
-        if (!Number.isInteger(captureKind) || !Number.isInteger(captureSource)) {
+        if (
+          typeof captureKind !== "number" ||
+          !Number.isInteger(captureKind) ||
+          typeof captureSource !== "number" ||
+          !Number.isInteger(captureSource)
+        ) {
           addWarning(diagnostics, "error", "Capture descriptor is missing an integer kind or source operand", `PC ${capture.pc}`);
         } else if (item.raw.name === "DUPCLOSURE" && captureKind === 1) {
           addWarning(diagnostics, "error", `DUPCLOSURE at PC ${item.pc} cannot use LCT_REF capture`, `PC ${capture.pc}`);
