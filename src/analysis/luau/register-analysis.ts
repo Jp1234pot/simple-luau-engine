@@ -137,13 +137,39 @@ function normalizeEffects(
   };
 }
 
+function findPrototype(root: Prototype, id: number): Prototype | undefined {
+  if (root.id === id) return root;
+  for (const child of root.children) {
+    const found = findPrototype(child, id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function expectedCaptureCount(instruction: Instruction, prototype: Prototype): number | undefined {
+  let childId: number | undefined;
+  if (instruction.name === "NEWCLOSURE") {
+    childId = prototype.childIds?.[instruction.d ?? -1];
+  } else if (instruction.name === "DUPCLOSURE") {
+    const constant = prototype.constants[instruction.d ?? -1];
+    if (constant?.kind === "closure" && typeof constant.raw === "number") childId = constant.raw;
+  }
+  return childId === undefined ? undefined : findPrototype(prototype, childId)?.numUpvals;
+}
+
 function instructionNodes(
   blocks: readonly BasicBlock[],
   semantic: readonly SemanticInstruction[],
   prototype: Prototype,
   diagnostics: AnalysisWarning[]
 ): Map<number, Node> {
-  const semanticByPC = new Map<number, SemanticInstruction>(semantic.map((item) => [item.pc, item] as const));
+  const semanticByPC = new Map<number, SemanticInstruction>();
+  for (const item of semantic) {
+    if (semanticByPC.has(item.pc)) {
+      addWarning(diagnostics, "error", `Multiple semantic bundles claim PC ${item.pc}`, `PC ${item.pc}`);
+    }
+    semanticByPC.set(item.pc, item);
+  }
   const nodes = new Map<number, Node>();
   const maxStack = prototype.maxStackSize ?? 0;
   for (const block of blocks) {
@@ -179,6 +205,12 @@ function instructionNodes(
       addWarning(diagnostics, "error", `Semantic bundle PC does not match its raw instruction PC`, `PC ${item.pc}`);
     }
     if (item.kind === "closure") {
+      const expectedCount = expectedCaptureCount(item.raw, prototype);
+      if (expectedCount === undefined) {
+        addWarning(diagnostics, "error", `Unable to resolve expected capture count for closure at PC ${item.pc}`, `PC ${item.pc}`);
+      } else if (expectedCount !== (item.captures?.length ?? 0)) {
+        addWarning(diagnostics, "error", `Closure bundle at PC ${item.pc} has ${item.captures?.length ?? 0} captures; expected ${expectedCount}`, `PC ${item.pc}`);
+      }
       let expectedPC = item.raw.pc + item.raw.size;
       for (const capture of item.captures ?? []) {
         if (!capture.isCaptureSlot || capture.captureOwnerPC !== item.pc || capture.pc !== expectedPC) {
@@ -371,12 +403,22 @@ export function analyzeRegisters(
 
   const blockByStart = new Map<number, BasicBlock>();
   const blockIds = new Set<number>();
+  const executablePCs = new Set<number>();
   for (const block of blocks) {
     if (blockIds.has(block.id) || blockByStart.has(block.start)) {
       addWarning(diagnostics, "error", `Duplicate CFG block identity/start at block ${block.id}`, `PC ${block.start}`);
     }
     blockIds.add(block.id);
     blockByStart.set(block.start, block);
+    if (block.instructions[0]?.pc !== block.start) {
+      addWarning(diagnostics, "error", `CFG block ${block.id} start does not match its first instruction`, `PC ${block.start}`);
+    }
+    for (const instruction of block.instructions) {
+      if (executablePCs.has(instruction.pc)) {
+        addWarning(diagnostics, "error", `Instruction PC ${instruction.pc} appears in multiple CFG blocks`, `PC ${instruction.pc}`);
+      }
+      executablePCs.add(instruction.pc);
+    }
   }
   for (const block of blocks) {
     for (let index = 1; index < block.instructions.length; index++) {
@@ -395,6 +437,26 @@ export function analyzeRegisters(
   }
 
   const nodes = instructionNodes(blocks, semanticInstructions, prototype, diagnostics);
+  for (const bundle of semanticInstructions) {
+    if (bundle.kind !== "fastcall") continue;
+    const ownerBlock = blocks.find((block) => block.instructions.some((instruction) => instruction.pc === bundle.pc));
+    if (!ownerBlock) continue;
+    if (!bundle.fallbackSpan || !bundle.pairedCall) continue;
+    if (bundle.fallbackSpan.start !== bundle.raw.pc + bundle.raw.size ||
+        bundle.fallbackSpan.end !== bundle.fastSuccessContinuationPC ||
+        bundle.fastSuccessContinuationPC !== bundle.pairedCall.pc + bundle.pairedCall.size) {
+      addWarning(diagnostics, "error", `FASTCALL bundle at PC ${bundle.pc} has inconsistent fallback/continuation boundaries`, `PC ${bundle.pc}`);
+    }
+    if (!executablePCs.has(bundle.pairedCall.pc)) {
+      addWarning(diagnostics, "error", `FASTCALL paired CALL at PC ${bundle.pairedCall.pc} is absent from the CFG`, `PC ${bundle.pc}`);
+    }
+    if (!ownerBlock.successors.includes(bundle.fallbackSpan.start)) {
+      addWarning(diagnostics, "error", `FASTCALL at PC ${bundle.pc} is missing its fallback CFG edge`, `PC ${bundle.pc}`);
+    }
+    if (!ownerBlock.successors.includes(bundle.fastSuccessContinuationPC)) {
+      addWarning(diagnostics, "error", `FASTCALL at PC ${bundle.pc} is missing its fast-success CFG edge`, `PC ${bundle.pc}`);
+    }
+  }
   const usableMaxStack = Number.isInteger(maxStack) && maxStack > 0 ? maxStack : 0;
   const blockUse = new Map<number, RegisterSet>();
   const blockDef = new Map<number, RegisterSet>();
