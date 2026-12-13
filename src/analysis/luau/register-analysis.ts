@@ -78,7 +78,9 @@ function addWarning(
   message: string,
   location?: string
 ): void {
-  diagnostics.push({ severity, message, location });
+  if (!diagnostics.some((item) => item.severity === severity && item.message === message && item.location === location)) {
+    diagnostics.push({ severity, message, location });
+  }
 }
 
 function expandRange(
@@ -563,9 +565,12 @@ export function analyzeRegisters(
         if (item.kind === "write" && item.destinationRegister !== undefined) definitions.add(item.destinationRegister);
       }
       if (node.semantic?.kind === "fastcall" && node.semantic.pairedCall) {
-        const fastWrites = getRegisterEffects(instruction, [], node.semantic.pairedCall).fastSuccess?.writes ?? [];
-        for (const range of fastWrites) {
+        const fastSuccess = getRegisterEffects(instruction, [], node.semantic.pairedCall).fastSuccess;
+        for (const range of fastSuccess?.writes ?? []) {
           unionInto(definitions, expandRange(range, usableMaxStack, diagnostics, `FASTCALL fast edge at PC ${instruction.pc}`));
+        }
+        if (fastSuccess?.indirectClobber === "open-ref-upvalues") {
+          unionInto(definitions, prefixRefs);
         }
       }
       if (node.effects.indirectClobber === "open-ref-upvalues") {
