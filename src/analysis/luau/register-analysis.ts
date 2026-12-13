@@ -508,28 +508,18 @@ export function analyzeRegisters(
         uses.add(register);
         defUse.push({ register, instructionPC: instruction.pc, reachingDefinitions: definitions });
       };
-      if (node.effects.ordered?.length) {
-        for (const item of node.effects.ordered) {
-          if ((item.kind === "capture-value" || item.kind === "capture-reference") && item.sourceRegister !== undefined) {
-            use(item.sourceRegister, sorted(reaching.get(item.sourceRegister) ?? []));
-          }
-        }
-      } else {
-        for (const register of node.effects.reads) use(register, sorted(reaching.get(register) ?? []));
-      }
+      const before = cloneState(reaching);
+      applyForwardEffects(node, reaching, refs, instruction.pc, (register, definitions) => use(register, definitions));
       if (node.semantic?.kind === "fastcall" && node.semantic.pairedCall) {
         const fast = getRegisterEffects(instruction, [], node.semantic.pairedCall).fastSuccess;
         for (const range of fast?.reads ?? []) {
           const expanded = expandRange(range, usableMaxStack, diagnostics, `FASTCALL fast edge at PC ${instruction.pc}`);
-          for (const register of expanded) use(register, sorted(reaching.get(register) ?? []));
+          for (const register of expanded) use(register, sorted(before.get(register) ?? []));
         }
       }
-      const before = cloneState(reaching);
-      applyForwardEffects(node, reaching, refs, instruction.pc);
       const liveAfter = liveAfterByPC.get(instruction.pc) ?? new Set<number>();
       const liveBefore = new Set(liveAfter);
       orderedInstructionTransfer(node, liveBefore);
-      const openBefore = new Set(refs);
       // Reconstruct open-before by replaying the block prefix from its input.
       const prefixRefs = new Set(openIn.get(block.id) ?? []);
       for (const prior of block.instructions) {
@@ -560,7 +550,6 @@ export function analyzeRegisters(
         liveAfter: sorted(liveAfter),
         reachingDefinitionsBefore: Object.fromEntries([...before].map(([register, defs]) => [register, sorted(defs)]))
       });
-      void openBefore;
     }
   }
 
