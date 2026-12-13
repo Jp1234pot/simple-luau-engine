@@ -357,13 +357,11 @@ export function analyzeRegisters(
     addWarning(diagnostics, "error", `Invalid or missing prototype maxStackSize: ${String(prototype.maxStackSize)}`);
   }
 
-  const blockById = new Map<number, BasicBlock>();
   const blockByStart = new Map<number, BasicBlock>();
   for (const block of blocks) {
     if (blockById.has(block.id) || blockByStart.has(block.start)) {
       addWarning(diagnostics, "error", `Duplicate CFG block identity/start at block ${block.id}`, `PC ${block.start}`);
     }
-    blockById.set(block.id, block);
     blockByStart.set(block.start, block);
   }
   for (const block of blocks) {
@@ -561,6 +559,15 @@ export function analyzeRegisters(
       const definitions = new Set(node.effects.writes);
       for (const item of node.effects.ordered ?? []) {
         if (item.kind === "write" && item.destinationRegister !== undefined) definitions.add(item.destinationRegister);
+      }
+      if (node.semantic?.kind === "fastcall" && node.semantic.pairedCall) {
+        const fastWrites = getRegisterEffects(instruction, [], node.semantic.pairedCall).fastSuccess?.writes ?? [];
+        for (const range of fastWrites) {
+          unionInto(definitions, expandRange(range, usableMaxStack, diagnostics, `FASTCALL fast edge at PC ${instruction.pc}`));
+        }
+      }
+      if (node.effects.indirectClobber === "open-ref-upvalues") {
+        unionInto(definitions, prefixRefs);
       }
       const maxRegisterSet = new Set<number>();
       for (let register = 0; register < usableMaxStack; register++) maxRegisterSet.add(register);
