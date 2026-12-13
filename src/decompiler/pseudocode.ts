@@ -1,4 +1,4 @@
-import type { Prototype } from "../core/types";
+import type { Prototype, PrototypeAnalysis } from "../core/types";
 import type { IRExpr, IRStmt, RegisterRange } from "./ir";
 import { liftPrototypeToIR } from "./lifter";
 
@@ -115,6 +115,9 @@ function renderStmt(stmt: IRStmt): string {
         (_, i) => `v${stmt.startReg + i}`
       ).join(", ")}`;
 
+    case "fastcall":
+      return `-- FASTCALL optimized path -> PC ${stmt.continuationPC ?? "?"}; fallback CALL at PC ${stmt.pairedCallPC ?? "?"}`;
+
     case "jump":
       return stmt.isBackEdge
         ? `-- loop jumpback -> PC ${stmt.target}`
@@ -128,15 +131,20 @@ function renderStmt(stmt: IRStmt): string {
   }
 }
 
-export function emitPseudocode(prototypes: Prototype[]): string {
+export function emitPseudocode(
+  prototypes: Prototype[],
+  analyses: readonly PrototypeAnalysis[] = []
+): string {
   if (prototypes.length === 0) {
     return "-- No prototypes available for pseudocode reconstruction.";
   }
 
   const blocks: string[] = [];
 
+  const analysisByPrototype = new Map(analyses.map((item) => [item.prototypeId, item]));
+
   for (const proto of prototypes) {
-    const ir = liftPrototypeToIR(proto);
+    const ir = liftPrototypeToIR(proto, analysisByPrototype.get(proto.id));
     const params: string[] = [];
 
     for (let i = 0; i < ir.numParams; i++) {
