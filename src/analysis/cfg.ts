@@ -11,24 +11,33 @@ export interface BasicBlock {
 export function buildCFG(
   instructions: Instruction[]
 ): BasicBlock[] {
-  if (instructions.length === 0) return [];
+  // CAPTURE words remain in the raw prototype stream for disassembly, but are
+  // consumed by their owning closure instruction and are not CFG instructions.
+  const executable = instructions.filter((instruction) => !instruction.isCaptureSlot);
+  if (executable.length === 0) return [];
 
   const byPC = new Map(
-    instructions.map((instruction, index) => [
+    executable.map((instruction, index) => [
       instruction.pc,
       index
     ])
   );
 
   const leaders = new Set<number>([
-    instructions[0].pc
+    executable[0].pc
   ]);
 
-  for (let i = 0; i < instructions.length; i++) {
-    const ins = instructions[i];
-    const next = instructions[i + 1];
+  for (let i = 0; i < executable.length; i++) {
+    const ins = executable[i];
+    const next = executable[i + 1];
 
-    if (ins.target !== undefined && byPC.has(ins.target)) {
+    // A target must resolve to an executable instruction boundary. In
+    // particular, closure-owned CAPTURE slots can never become leaders.
+    if (
+      ins.target !== undefined &&
+      byPC.has(ins.target) &&
+      !executable[byPC.get(ins.target)!].isCaptureSlot
+    ) {
       leaders.add(ins.target);
     }
 
@@ -50,11 +59,11 @@ export function buildCFG(
     const startIndex = byPC.get(start)!;
     const nextStart = sorted[index + 1];
     const endIndex = nextStart === undefined
-      ? instructions.length
+      ? executable.length
       : byPC.get(nextStart)!;
 
     const blockInstructions =
-      instructions.slice(startIndex, endIndex);
+      executable.slice(startIndex, endIndex);
 
     return {
       id: index,
@@ -114,6 +123,8 @@ export function buildCFG(
         break;
 
       case "fastcall":
+        // target is the post-CALL fast-path continuation. The ordinary
+        // fallthrough successor retains the fallback setup + paired CALL.
         addTarget();
         addFallthrough();
         break;

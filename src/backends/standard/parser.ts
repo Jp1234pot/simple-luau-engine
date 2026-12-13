@@ -10,7 +10,11 @@ import type {
   ParserLimits,
   Prototype
 } from "../../core/types";
-import { decodeWords, validateJumpTargets } from "./decoder";
+import {
+  bindPrototypeInstructionMetadata,
+  decodeWords,
+  validateJumpTargets
+} from "./decoder";
 
 /**
  * Default parser resource limits.
@@ -553,8 +557,6 @@ export function parseLuauBytecode(
       }
     }
 
-    warnings.push(...validateJumpTargets(instructions, words.length, name));
-
     prototypes.push({
       id,
       name,
@@ -577,6 +579,22 @@ export function parseLuauBytecode(
     if (proto.childIds) {
       proto.children = proto.childIds.map((cid) => prototypes[cid]);
     }
+  }
+
+  // Closure capture ownership and FASTCALL pairing require fully parsed
+  // prototype/constant metadata, so validate them only after the graph exists.
+  for (const proto of prototypes) {
+    const binding = bindPrototypeInstructionMetadata(proto, prototypes);
+    proto.instructions = binding.instructions;
+
+    const totalWords = proto.instructions.reduce(
+      (end, instruction) => Math.max(end, instruction.pc + instruction.size),
+      0
+    );
+    warnings.push(
+      ...binding.warnings,
+      ...validateJumpTargets(proto.instructions, totalWords, proto.name)
+    );
   }
 
   const mainProtoId = reader.isEOF ? prototypes.length - 1 : reader.readVarInt();

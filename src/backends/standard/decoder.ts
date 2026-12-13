@@ -1,9 +1,11 @@
 import type {
   AnalysisWarning,
+  Constant,
   ControlFlowKind,
   Encoding,
   Instruction,
-  OpcodeSpec
+  OpcodeSpec,
+  Prototype
 } from "../../core/types";
 
 export const MAX_AUX_WORDS = 8;
@@ -227,9 +229,12 @@ export function decodeWords(
     ) {
       const displacement = spec.encoding === "E" ? e : d;
       instruction.target = pc + 1 + displacement;
-    } else if (spec.controlFlow === "fastcall" && c !== undefined) {
+    } else if (spec.controlFlow === "fastcall") {
+      // Preserve the legacy raw-decoder continuation estimate for callers
+      // that decode isolated word streams. Prototype-aware validation below
+      // resolves and verifies the paired CALL before parser/CFG use.
       instruction.target = pc + c + 2;
-    } else if (spec.controlFlow === "skip" && c !== undefined && c > 0) {
+    } else if (spec.controlFlow === "skip" && c > 0) {
       instruction.target = pc + 1 + c;
     }
 
@@ -257,29 +262,269 @@ export function decodeWords(
   return result;
 }
 
+function warning(
+  severity: AnalysisWarning["severity"],
+  message: string,
+  locationPrefix: string | undefined,
+  pc: number
+): AnalysisWarning {
+  return {
+    severity,
+    message,
+    location: locationPrefix ? `${locationPrefix}:PC ${pc}` : `PC ${pc}`
+  };
+}
+
+/**
+ * Adds prototype-aware ownership metadata without changing raw PCs or word
+ * offsets. Closure descriptors remain visible to disassembly but are excluded
+ * from executable CFG construction and jump-target validation.
+ */
+export function bindPrototypeInstructionMetadata(
+  prototype: Prototype,
+  prototypes: Prototype[]
+): { instructions: Instruction[]; warnings: AnalysisWarning[] } {
+  const warnings: AnalysisWarning[] = [];
+  const byPC = new Map(prototype.instructions.map((instruction) => [
+    instruction.pc,
+    instruction
+  ]));
+  const owners = new Map<number, number>();
+
+  const resolveClosureUpvalueCount = (
+    instruction: Instruction
+  ): number | undefined => {
+    if (instruction.d === undefined || instruction.d < 0) {
+      warnings.push(warning(
+        "error",
+        `Invalid closure prototype index ${String(instruction.d)} for ${instruction.name}`,
+        prototype.name,
+        instruction.pc
+      ));
+      return undefined;
+    }
+
+    let childId: number | undefined;
+    if (instruction.name === "NEWCLOSURE") {
+      childId = prototype.childIds?.[instruction.d];
+      if (childId === undefined) {
+        warnings.push(warning(
+          "error",
+          `NEWCLOSURE child index D=${instruction.d} is out of range (child count ${prototype.childIds?.length ?? 0})`,
+          prototype.name,
+          instruction.pc
+        ));
+        return undefined;
+      }
+    } else {
+      const constant: Constant | undefined = prototype.constants[instruction.d];
+      if (constant?.kind !== "closure" || typeof constant.raw !== "number") {
+        warnings.push(warning(
+          "error",
+          `DUPCLOSURE constant D=${instruction.d} does not reference a closure prototype`,
+          prototype.name,
+          instruction.pc
+        ));
+        return undefined;
+      }
+      childId = constant.raw;
+    }
+
+    const child = prototypes[childId];
+    if (!child || child.numUpvals === undefined) {
+      warnings.push(warning(
+        "error",
+        `Closure prototype ${String(childId)} has no resolvable upvalue metadata`,
+        prototype.name,
+        instruction.pc
+      ));
+      return undefined;
+    }
+    return child.numUpvals;
+  };
+
+  for (const instruction of prototype.instructions) {
+    if (instruction.name !== "NEWCLOSURE" && instruction.name !== "DUPCLOSURE") {
+      continue;
+    }
+
+    const captureCount = resolveClosureUpvalueCount(instruction);
+    if (captureCount === undefined) continue;
+
+    for (let offset = 1; offset <= captureCount; offset++) {
+      const capturePC = instruction.pc + offset;
+      const descriptor = byPC.get(capturePC);
+
+      if (owners.has(capturePC)) {
+        warnings.push(warning(
+          "error",
+          `Closure descriptor slot at PC ${capturePC} is claimed by multiple closure instructions`,
+          prototype.name,
+          capturePC
+        ));
+        continue;
+      }
+
+      // Reserve the expected raw word even when malformed. A bad descriptor
+      // must not accidentally become executable code or a legal branch target.
+      owners.set(capturePC, instruction.pc);
+
+      if (!descriptor || descriptor.name !== "CAPTURE" || descriptor.size !== 1) {
+        warnings.push(warning(
+          "error",
+          `${instruction.name} at PC ${instruction.pc} requires CAPTURE descriptor at PC ${capturePC}`,
+          prototype.name,
+          instruction.pc
+        ));
+        continue;
+      }
+
+      const captureKind = descriptor.a;
+      if (captureKind !== 0 && captureKind !== 1 && captureKind !== 2) {
+        warnings.push(warning(
+          "error",
+          `Invalid CAPTURE kind ${String(captureKind)} at PC ${capturePC}; expected LCT_VAL(0), LCT_REF(1), or LCT_UPVAL(2)`,
+          prototype.name,
+          capturePC
+        ));
+      } else if (instruction.name === "DUPCLOSURE" && captureKind === 1) {
+        warnings.push(warning(
+          "error",
+          `DUPCLOSURE at PC ${instruction.pc} cannot use LCT_REF capture at PC ${capturePC}`,
+          prototype.name,
+          capturePC
+        ));
+      }
+
+    }
+  }
+
+  const instructions = prototype.instructions.map((instruction) => {
+    const ownerPC = owners.get(instruction.pc);
+    if (ownerPC !== undefined) {
+      return { ...instruction, isCaptureSlot: true, captureOwnerPC: ownerPC };
+    }
+    // Even an orphan CAPTURE is a malformed pseudo-instruction, never a
+    // standalone executable opcode.
+    return instruction.name === "CAPTURE"
+      ? { ...instruction, isCaptureSlot: true }
+      : { ...instruction };
+  });
+
+  for (const instruction of instructions) {
+    if (instruction.name === "CAPTURE" && !owners.has(instruction.pc)) {
+      warnings.push(warning(
+        "error",
+        `Orphan CAPTURE descriptor at PC ${instruction.pc} is not owned by NEWCLOSURE or DUPCLOSURE`,
+        prototype.name,
+        instruction.pc
+      ));
+    }
+  }
+
+  // FASTCALL C points to the paired CALL using the next-word-relative
+  // convention defined by BytecodeBuilder.cpp: insns[i + 1 + C].
+  const instructionByPC = new Map(instructions.map((instruction) => [
+    instruction.pc,
+    instruction
+  ]));
+
+  const withFastcallPairs = instructions.map((instruction) => {
+    if (instruction.controlFlow !== "fastcall") return instruction;
+
+    if (instruction.c === undefined || instruction.c < 0) {
+      warnings.push(warning(
+        "error",
+        `${instruction.name} has no valid C skip displacement`,
+        prototype.name,
+        instruction.pc
+      ));
+      return { ...instruction, target: undefined };
+    }
+
+    const callPC = instruction.pc + 1 + instruction.c;
+    const pairedCall = instructionByPC.get(callPC);
+
+    if (!pairedCall || pairedCall.isCaptureSlot) {
+      warnings.push(warning(
+        "error",
+        `${instruction.name} paired CALL target PC ${callPC} is missing or misaligned`,
+        prototype.name,
+        instruction.pc
+      ));
+      return { ...instruction, target: undefined };
+    }
+
+    if (pairedCall.name !== "CALL") {
+      warnings.push(warning(
+        "error",
+        `${instruction.name} at PC ${instruction.pc} targets ${pairedCall.name} at PC ${callPC}; expected CALL`,
+        prototype.name,
+        instruction.pc
+      ));
+      return { ...instruction, target: undefined };
+    }
+
+    const continuationPC = pairedCall.pc + pairedCall.size;
+    return {
+      ...instruction,
+      fastcallCallPC: callPC,
+      fastcallContinuationPC: continuationPC,
+      target: continuationPC
+    };
+  });
+
+  return { instructions: withFastcallPairs, warnings };
+}
+
 export function validateJumpTargets(
   instructions: Instruction[],
   totalWords: number,
   locationPrefix?: string
 ): AnalysisWarning[] {
   const warnings: AnalysisWarning[] = [];
-  const validPCs = new Set(instructions.map((ins) => ins.pc));
+  const validPCs = new Set(
+    instructions
+      .filter((instruction) => !instruction.isCaptureSlot)
+      .map((instruction) => instruction.pc)
+  );
+  const capturePCs = new Set(
+    instructions
+      .filter((instruction) => instruction.isCaptureSlot)
+      .map((instruction) => instruction.pc)
+  );
 
   for (const ins of instructions) {
     if (ins.target === undefined) continue;
 
     if (ins.target < 0 || ins.target >= totalWords) {
-      warnings.push({
-        severity: "warning",
-        message: `Out-of-bounds jump target PC ${ins.target} from ${ins.name} at PC ${ins.pc} (stream length ${totalWords})`,
-        location: locationPrefix ? `${locationPrefix}:PC ${ins.pc}` : `PC ${ins.pc}`
-      });
+      warnings.push(warning(
+        "error",
+        `Out-of-bounds jump target PC ${ins.target} from ${ins.name} at PC ${ins.pc} (stream length ${totalWords})`,
+        locationPrefix,
+        ins.pc
+      ));
+    } else if (capturePCs.has(ins.target)) {
+      warnings.push(warning(
+        "error",
+        `Invalid jump target PC ${ins.target} from ${ins.name} at PC ${ins.pc}: target is a closure-owned CAPTURE slot (owner PC ${instructions.find((candidate) => candidate.pc === ins.target)?.captureOwnerPC ?? "unknown"})`,
+        locationPrefix,
+        ins.pc
+      ));
     } else if (!validPCs.has(ins.target)) {
-      warnings.push({
-        severity: "warning",
-        message: `Unaligned jump target PC ${ins.target} from ${ins.name} at PC ${ins.pc} (lands inside AUX word)`,
-        location: locationPrefix ? `${locationPrefix}:PC ${ins.pc}` : `PC ${ins.pc}`
-      });
+      const containingInstruction = instructions.find(
+        (candidate) => ins.target! > candidate.pc &&
+          ins.target! < candidate.pc + candidate.size
+      );
+      const message = containingInstruction
+        ? `Misaligned jump target PC ${ins.target} from ${ins.name} at PC ${ins.pc} (lands inside AUX word)`
+        : `Misaligned jump target PC ${ins.target} from ${ins.name} at PC ${ins.pc} (not an instruction boundary)`;
+      warnings.push(warning(
+        "error",
+        message,
+        locationPrefix,
+        ins.pc
+      ));
     }
   }
 
