@@ -26,7 +26,7 @@ export interface SemanticInstruction {
   /** Instructions executed only by the ordinary fallback path. */
   fallbackSpan?: RawInstructionSpan;
   /** Runtime-top protocol, separate from register value effects. */
-  topState?: TopStateEffect;
+  topState?: readonly TopStateEffect[];
 }
 
 export type TopStateEffect =
@@ -47,19 +47,22 @@ const FASTCALL_NAMES = new Set([
 
 const CLOSURE_NAMES = new Set(["NEWCLOSURE", "DUPCLOSURE"]);
 
-function topStateFor(instruction: Instruction): TopStateEffect | undefined {
+function topStateFor(instruction: Instruction): readonly TopStateEffect[] | undefined {
   switch (instruction.name) {
     case "GETVARARGS":
       return instruction.b === 0
         ? { kind: "produce-varargs", destination: instruction.a ?? 0, count: "runtime-vararg-count" }
         : undefined;
-    case "CALL":
+    case "CALL": {
+      const effects: TopStateEffect[] = [];
       if (instruction.b === 0) {
-        return { kind: "consume-top-arguments", functionRegister: instruction.a ?? 0 };
+        effects.push({ kind: "consume-top-arguments", functionRegister: instruction.a ?? 0 });
       }
-      return instruction.c === 0
-        ? { kind: "produce-call-results", destination: instruction.a ?? 0, count: "runtime-call-result-count" }
-        : undefined;
+      if (instruction.c === 0) {
+        effects.push({ kind: "produce-call-results", destination: instruction.a ?? 0, count: "runtime-call-result-count" });
+      }
+      return effects.length > 0 ? effects : undefined;
+    }
     case "RETURN":
       return instruction.b === 0
         ? { kind: "consume-return-values", start: instruction.a ?? 0 }
