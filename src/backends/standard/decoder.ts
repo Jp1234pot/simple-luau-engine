@@ -229,6 +229,11 @@ export function decodeWords(
     ) {
       const displacement = spec.encoding === "E" ? e : d;
       instruction.target = pc + 1 + displacement;
+    } else if (spec.controlFlow === "fastcall") {
+      // Preserve the legacy raw-decoder continuation estimate for callers
+      // that decode isolated word streams. Prototype-aware validation below
+      // resolves and verifies the paired CALL before parser/CFG use.
+      instruction.target = pc + c + 2;
     } else if (spec.controlFlow === "skip" && c > 0) {
       instruction.target = pc + 1 + c;
     }
@@ -499,9 +504,16 @@ export function validateJumpTargets(
         ins.pc
       ));
     } else if (!validPCs.has(ins.target)) {
+      const containingInstruction = instructions.find(
+        (candidate) => ins.target! > candidate.pc &&
+          ins.target! < candidate.pc + candidate.size
+      );
+      const message = containingInstruction
+        ? `Misaligned jump target PC ${ins.target} from ${ins.name} at PC ${ins.pc} (lands inside AUX word)`
+        : `Misaligned jump target PC ${ins.target} from ${ins.name} at PC ${ins.pc} (not an instruction boundary)`;
       warnings.push(warning(
         "error",
-        `Misaligned jump target PC ${ins.target} from ${ins.name} at PC ${ins.pc} (lands inside an instruction or AUX word)`,
+        message,
         locationPrefix,
         ins.pc
       ));
