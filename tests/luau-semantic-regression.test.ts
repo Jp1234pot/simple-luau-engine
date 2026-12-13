@@ -194,6 +194,18 @@ describe("Luau semantic regression: closure captures and CFG boundaries", () => 
     expect(result.warnings.some((warning) => /orphan|unowned|unconsumed.*CAPTURE/i.test(warning.message))).toBe(true);
   });
 
+  it("rejects branch targets that land inside an instruction AUX word", () => {
+    const root = proto([
+      ins(0, "JUMP", { target: 2, controlFlow: "jump" }),
+      ins(1, "LOADKX", { a: 3, size: 2 }),
+      ins(3, "RETURN", { a: 0, b: 1, controlFlow: "return" })
+    ]);
+    const semantic = buildSemanticInstructions(root, [root]);
+    const blocks = buildCFG(root.instructions);
+    expect(semantic.warnings.some((warning) => /not an executable instruction boundary/.test(warning.message))).toBe(true);
+    expect(blocks.find((block) => block.start === 0)?.successors).toEqual([]);
+  });
+
   it("rejects jumps into capture slots and keeps capture words out of executable CFG blocks", () => {
     const root = proto([
       ins(0, "JUMP", { target: 2, controlFlow: "jump" }),
@@ -463,6 +475,13 @@ describe("Luau semantic regression: variadic top state, loops and upvalues", () 
     const result = analyzeRegisters(root, buildCFG(root.instructions), semantic.instructions);
     expect(result.iterations.liveness).toBeGreaterThan(1);
     expect(result.iterations.reachingDefinitions).toBeGreaterThan(1);
+    expect(semantic.instructions.map((item) => item.topState?.[0]?.kind)).toEqual([
+      "produce-varargs",
+      "consume-top-arguments",
+      "consume-list-values-and-restore-top",
+      undefined,
+      "consume-return-values"
+    ]);
     expect(fact(result, 1).uses).toEqual([4, 5, 6, 7]);
     expect(fact(result, 2).uses).toEqual([1, 4, 5, 6, 7]);
     expect(result.diagnostics.some((warning) => /outside maxStackSize/.test(warning.message))).toBe(false);
