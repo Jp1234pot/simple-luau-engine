@@ -86,7 +86,7 @@ function captureEffects(instruction: Instruction, captures: readonly Instruction
   };
 }
 
-function fastcallEffects(instruction: Instruction, call: Instruction): RegisterEffects {
+function fastcallEffects(instruction: Instruction, call: Instruction, fallbackInstructions: readonly Instruction[]): RegisterEffects {
   const a = call.a ?? 0;
   const args: RegisterRange[] = [];
   switch (instruction.name) {
@@ -108,7 +108,15 @@ function fastcallEffects(instruction: Instruction, call: Instruction): RegisterE
       break;
     }
   }
-  const ordinary = callEffects(call);
+  const callEffect = callEffects(call);
+  const fallbackParts = [...fallbackInstructions.map((item) => getRegisterEffects(item, { id: -1, instructions: [], constants: [], children: [] })), callEffect];
+  const ordinary: RegisterEffects = {
+    reads: fallbackParts.flatMap((item) => item.reads),
+    writes: fallbackParts.flatMap((item) => item.writes),
+    capturedStorageReads: fallbackParts.flatMap((item) => item.capturedStorageReads),
+    indirectClobber: fallbackParts.some((item) => item.indirectClobber === "open-ref-upvalues") ? "open-ref-upvalues" : "none",
+    topState: fallbackParts.some((item) => item.topState === "consume-and-restore-runtime-top") ? "consume-and-restore-runtime-top" : callEffect.topState
+  };
   const fastSuccess: RegisterEffects = {
     ...ordinary,
     reads: args,
@@ -133,7 +141,8 @@ export function getRegisterEffects(
   instruction: Instruction,
   prototype: Prototype,
   semanticCaptures: readonly Instruction[] = [],
-  pairedCall?: Instruction
+  pairedCall?: Instruction,
+  fallbackSpanInstructions: readonly Instruction[] = []
 ): RegisterEffects {
   const a = instruction.a ?? 0;
   const b = instruction.b ?? 0;
@@ -141,7 +150,7 @@ export function getRegisterEffects(
   const indirect: RegisterEffects["indirectClobber"] = "open-ref-upvalues";
 
   if (instruction.name.startsWith("FASTCALL")) {
-    return pairedCall ? fastcallEffects(instruction, pairedCall) : { ...EMPTY };
+    return pairedCall ? fastcallEffects(instruction, pairedCall, fallbackSpanInstructions) : { ...EMPTY };
   }
   if (instruction.name === "CALL") return callEffects(instruction);
   if (instruction.name === "NEWCLOSURE" || instruction.name === "DUPCLOSURE") {
@@ -198,8 +207,10 @@ export function getRegisterEffects(
       return effect([fixed(a, a + 3)], [one(a + 2)]);
     case "FORGLOOP":
       return effect([fixed(a, a + 3)], [one(a + 2), count(a + 3, "forgloop-result-count")], indirect);
-    case "FORGPREP": case "FORGPREP_INEXT": case "FORGPREP_NEXT":
-      return effect([one(a)], [fixed(a, a + 3)], instruction.name === "FORGPREP" ? indirect : "none");
+    case "FORGPREP":
+      return effect([one(a)], [fixed(a, a + 3)], indirect);
+    case "FORGPREP_INEXT": case "FORGPREP_NEXT":
+      return effect([fixed(a, a + 3)], [one(a), one(a + 2)]);
     case "NATIVECALL":
       return { ...EMPTY, reads: [top(0)], writes: [top(0)], indirectClobber: indirect, topState: "consume-and-restore-runtime-top" };
     default:
