@@ -13,7 +13,7 @@ The engine currently accepts bytecode versions 3 through 6. Upstream Luau's vers
 - v5: `SUBRK`/`DIVRK` and vector constants.
 - v6: `FASTCALL3`.
 
-The opcode IDs and layouts below are checked against the upstream bytecode header and VM implementation. The VM source is pinned to commit `d87dca357ec377579c12e68651356f7d08fbedfb`; the v3-v6 format history in that header is the scope authority. Newer opcodes after ID 82 are outside this engine's registry and outside this table.
+The opcode IDs and layouts below are checked against the v6-target upstream bytecode header, VM implementation, VM numeric-loop helper, and compiler-side bytecode validator. The upstream reference snapshot is pinned to `2e54214274668ad5630a103ddcdaf034eb29f01d`, whose header sets `LBC_VERSION_TARGET = 6`. That snapshot also contains experimental later-version entries, but this table is restricted to the engine's registered opcode IDs 0-82 and the v3-v6 features. Newer opcodes after ID 82 are outside this engine's registry and outside this table.
 
 ## Effect notation
 
@@ -189,10 +189,10 @@ The current CFG/data-flow solver can remain generic. A Luau-specific effect laye
 
 All upstream source links below are pinned to the same Luau commit:
 
-- [Bytecode.h: opcode definitions, operand layouts, capture kinds, and bytecode-version history](https://github.com/luau-lang/luau/blob/d87dca357ec377579c12e68651356f7d08fbedfb/Common/include/Luau/Bytecode.h)
-- [lvmexecute.cpp: VM read/write behavior for opcode handlers](https://github.com/luau-lang/luau/blob/d87dca357ec377579c12e68651356f7d08fbedfb/VM/src/lvmexecute.cpp)
-- [lvmutils.cpp: in-place numeric-for preparation](https://github.com/luau-lang/luau/blob/d87dca357ec377579c12e68651356f7d08fbedfb/VM/src/lvmutils.cpp)
-- [BytecodeBuilder.cpp: compiler-side operand and capture validation](https://github.com/luau-lang/luau/blob/d87dca357ec377579c12e68651356f7d08fbedfb/Bytecode/src/BytecodeBuilder.cpp)
+- [Bytecode.h: opcode definitions, operand layouts, capture kinds, and bytecode-version history](https://github.com/luau-lang/luau/blob/2e54214274668ad5630a103ddcdaf034eb29f01d/Common/include/Luau/Bytecode.h)
+- [lvmexecute.cpp: VM read/write behavior for opcode handlers](https://github.com/luau-lang/luau/blob/2e54214274668ad5630a103ddcdaf034eb29f01d/VM/src/lvmexecute.cpp)
+- [lvmutils.cpp: in-place numeric-for preparation](https://github.com/luau-lang/luau/blob/2e54214274668ad5630a103ddcdaf034eb29f01d/VM/src/lvmutils.cpp)
+- [BytecodeBuilder.cpp: compiler-side operand and capture validation](https://github.com/luau-lang/luau/blob/2e54214274668ad5630a103ddcdaf034eb29f01d/Bytecode/src/BytecodeBuilder.cpp)
 - [Engine opcode registry](https://github.com/Jp1234pot/simple-luau-engine/blob/main/src/core/registry.ts)
 
 ## Review gates before implementation
