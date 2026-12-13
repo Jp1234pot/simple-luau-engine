@@ -203,14 +203,24 @@ export function getRegisterEffects(
       return effect([one(a), c === 0 ? top(b) : fixed(b, b + c - 1)], [], "none",
         c === 0 ? "consume-and-restore-runtime-top" : "none");
     case "FORNPREP":
+      // Numeric-for preparation may coerce limit, step and index, but never writes the visible loop variable at A+3.
       return effect([fixed(a, a + 3)], [fixed(a, a + 3)], "none");
     case "FORNLOOP":
       return effect([fixed(a, a + 3)], [one(a + 2)]);
-    case "FORGLOOP":
-      return effect([fixed(a, a + 3)], [one(a + 2), count(a + 3, "forgloop-result-count")], indirect);
+    case "FORGLOOP": {
+      const variableCount = instruction.aux[0] === undefined
+        ? 0
+        : instruction.aux[0] & 0xff;
+      const resultWrites = variableCount > 0 && variableCount <= 0xff
+        ? fixed(a + 3, a + 3 + variableCount)
+        : count(a + 3, "forgloop-result-count");
+      return effect([fixed(a, a + 3)], [one(a + 2), resultWrites], indirect);
+    }
     case "FORGPREP":
+      // Generic preparation may invoke an __iter metamethod and initializes A..A+2 only.
       return effect([one(a)], [fixed(a, a + 3)], indirect);
     case "FORGPREP_INEXT": case "FORGPREP_NEXT":
+      // The specialized prep fast path checks A..A+2, then writes the generator marker and iterator index.
       return effect([fixed(a, a + 3)], [one(a), one(a + 2)]);
     case "NATIVECALL":
       return { ...EMPTY, reads: [top(0)], writes: [top(0)], indirectClobber: indirect, topState: "consume-and-restore-runtime-top" };
