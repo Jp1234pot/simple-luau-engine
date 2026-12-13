@@ -439,7 +439,7 @@ export function analyzeRegisters(
   }
   if (changed) addWarning(diagnostics, "error", "Liveness fixed-point iteration did not converge within the conservative iteration bound");
 
-  const openIn = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set()]));
+  const openIn = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set<number>()] as const));
   const openOut = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set()]));
   let openIterations = 0;
   changed = true;
