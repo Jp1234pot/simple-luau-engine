@@ -451,15 +451,20 @@ export function analyzeRegisters(
   const rdIn = new Map<number, ReachingState>(blocks.map((block) => [block.id, new Map()]));
   const rdOut = new Map<number, ReachingState>(blocks.map((block) => [block.id, new Map()]));
   let reachingIterations = 0;
+  const reachingIterationLimit = Math.max(1, blocks.length * (blocks.reduce((total, block) => total + block.instructions.length, 0) + 1) * 2);
   changed = true;
-  while (changed && reachingIterations < Math.max(1, blocks.length * (usableMaxStack + 1) * 2)) {
+  while (changed && reachingIterations < reachingIterationLimit) {
     changed = false;
     reachingIterations++;
     for (const block of blocks) {
       const incoming: ReachingState = new Map();
       for (const predecessor of blocks) {
         if (!predecessor.successors.includes(block.start)) continue;
-        mergeReaching(incoming, rdOut.get(predecessor.id) ?? new Map());
+        const predecessorState = cloneState(rdOut.get(predecessor.id) ?? new Map());
+        const edge = edgeFastEffects(predecessor, block.start, nodes, usableMaxStack, diagnostics);
+        const predecessorRefs = new Set(openOut.get(predecessor.id) ?? []);
+        applyEdgeEffectsForward(predecessorState, predecessorRefs, edge, predecessor.instructions.at(-1)?.pc ?? predecessor.start);
+        mergeReaching(incoming, predecessorState);
       }
       const state = cloneState(incoming);
       const refs = new Set(openIn.get(block.id) ?? []);
@@ -511,6 +516,13 @@ export function analyzeRegisters(
         }
       } else {
         for (const register of node.effects.reads) use(register, sorted(reaching.get(register) ?? []));
+      }
+      if (node.semantic?.kind === "fastcall" && node.semantic.pairedCall) {
+        const fast = getRegisterEffects(instruction, [], node.semantic.pairedCall).fastSuccess;
+        for (const range of fast?.reads ?? []) {
+          const expanded = expandRange(range, usableMaxStack, diagnostics, `FASTCALL fast edge at PC ${instruction.pc}`);
+          for (const register of expanded) use(register, sorted(reaching.get(register) ?? []));
+        }
       }
       const before = cloneState(reaching);
       applyForwardEffects(node, reaching, refs, instruction.pc);
