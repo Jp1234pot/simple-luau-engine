@@ -184,6 +184,16 @@ export function buildSemanticInstructions(
     });
   }
 
+  for (const descriptor of raw) {
+    if (descriptor.isCaptureSlot && !consumed.has(descriptor.pc)) {
+      warnings.push({
+        severity: "error",
+        message: `Orphan or unconsumed CAPTURE descriptor at PC ${descriptor.pc}`,
+        location: `proto_${prototype.id}:PC ${descriptor.pc}`
+      });
+    }
+  }
+
   // Validate every encoded transfer against executable boundaries. Capture
   // descriptors are explicitly invalid even though they retain raw PCs.
   const executablePCs = new Set(raw.filter((item) => !item.isCaptureSlot).map((item) => item.pc));
