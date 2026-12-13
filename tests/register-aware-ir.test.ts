@@ -90,6 +90,47 @@ describe("register-aware IR", () => {
     expect(ir.registerAnalysis?.safeReuseAfterPC[3]).toContain(1);
   });
 
+
+  it("uses the ordered reaching definition when a closure destination is also captured", () => {
+    const child: Prototype = {
+      id: 3,
+      numUpvals: 1,
+      instructions: [],
+      constants: [],
+      children: []
+    };
+    const proto: Prototype = {
+      id: 2,
+      maxStackSize: 3,
+      numUpvals: 0,
+      childIds: [3],
+      children: [child],
+      constants: [],
+      instructions: [
+        ins("LOADN", 0, { a: 1, d: 9 }),
+        ins("NEWCLOSURE", 1, { a: 1, d: 0 }),
+        ins("CAPTURE", 2, {
+          a: 1,
+          b: 1,
+          isCaptureSlot: true,
+          captureOwnerPC: 1
+        }),
+        ins("CLOSEUPVALS", 3, { a: 1 }),
+        ins("RETURN", 4, { a: 0, b: 1, controlFlow: "return" })
+      ]
+    };
+    const ir = liftPrototypeToIR(proto, makeAnalysis(proto));
+    const closure = ir.statements.find(
+      (statement) => statement.kind === "assign" && statement.pc === 1
+    );
+    if (closure?.kind !== "assign" || closure.value.kind !== "closure") {
+      throw new Error("Expected lifted closure assignment");
+    }
+
+    expect(closure.registerFacts?.reachingDefinitionsBefore[1]).toEqual([0]);
+    expect(closure.value.captures?.[0].reachingDefinitions).toEqual([1]);
+  });
+
   it("retains FASTCALL pairing and keeps the fallback CALL as a normal call", () => {
     const proto: Prototype = {
       id: 2,

@@ -65,7 +65,13 @@ export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis
         ...(isRegisterCapture && source !== undefined ? { sourceRegister: source } : {}),
         ...(kind === "upvalue" && source !== undefined ? { sourceUpvalue: source } : {}),
         reachingDefinitions: isRegisterCapture && source !== undefined
-          ? [...(facts?.reachingDefinitionsBefore[source] ?? [])]
+          ? [...(
+              analysis?.registerAnalysis?.defUse.find(
+                (use) => use.instructionPC === pc && use.register === source
+              )?.reachingDefinitions ??
+              facts?.reachingDefinitionsBefore[source] ??
+              []
+            )]
           : [],
         referenceOpenAfterCapture: kind === "reference" &&
           source !== undefined &&
