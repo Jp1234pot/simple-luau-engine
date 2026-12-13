@@ -26,7 +26,16 @@ export interface Instruction {
   aux: number[];
   size: number;
   controlFlow?: ControlFlowKind;
+  /** Control-flow destination. For FASTCALL this is the post-CALL continuation. */
   target?: number;
+  /** PC of the CALL paired with this FASTCALL instruction. */
+  fastcallCallPC?: number;
+  /** PC immediately following the paired CALL. */
+  fastcallContinuationPC?: number;
+  /** True when this raw word is a closure-owned CAPTURE descriptor. */
+  isCaptureSlot?: boolean;
+  /** PC of the NEWCLOSURE/DUPCLOSURE instruction that owns this descriptor. */
+  captureOwnerPC?: number;
 }
 
 export interface Constant {
