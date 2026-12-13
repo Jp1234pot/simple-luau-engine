@@ -1,4 +1,4 @@
-import type { Instruction, OpcodeSpec, Prototype } from "../../core/types";
+import type { Instruction, OpcodeSpec } from "../../core/types";
 
 export type RegisterRange =
   | { kind: "fixed"; start: number; end: number }
@@ -109,7 +109,7 @@ function fastcallEffects(instruction: Instruction, call: Instruction, fallbackIn
     }
   }
   const callEffect = callEffects(call);
-  const fallbackParts = [...fallbackInstructions.map((item) => getRegisterEffects(item, { id: -1, instructions: [], constants: [], children: [] })), callEffect];
+  const fallbackParts = [...fallbackInstructions.map((item) => getRegisterEffects(item)), callEffect];
   const ordinary: RegisterEffects = {
     reads: fallbackParts.flatMap((item) => item.reads),
     writes: fallbackParts.flatMap((item) => item.writes),
@@ -139,7 +139,6 @@ function fastcallEffects(instruction: Instruction, call: Instruction, fallbackIn
  */
 export function getRegisterEffects(
   instruction: Instruction,
-  prototype: Prototype,
   semanticCaptures: readonly Instruction[] = [],
   pairedCall?: Instruction,
   fallbackSpanInstructions: readonly Instruction[] = []
@@ -172,7 +171,9 @@ export function getRegisterEffects(
     case "SETGLOBAL": return effect([one(a)], [], indirect);
     case "SETUPVAL": return effect([one(a)]);
     case "CLOSEUPVALS": return { ...EMPTY, closeUpvaluesFrom: a };
-    case "GETTABLE": case "GETTABLEKS": case "GETTABLEN":
+    case "GETTABLE":
+      return effect([one(b), one(c)], [one(a)], indirect);
+    case "GETTABLEKS": case "GETTABLEN":
       return effect([one(b)], [one(a)], indirect);
     case "SETTABLE": return effect([one(a), one(b), one(c)], [], indirect);
     case "SETTABLEKS": case "SETTABLEN":
