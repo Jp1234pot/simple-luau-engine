@@ -1,0 +1,96 @@
+name: Dependency audit
+
+on:
+  push:
+    branches: [fix/dependency-audit]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit dependency tree
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Run full dependency audit
+        shell: bash
+        run: |
+          npm audit --json > npm-audit-full.json || true
+
+      - name: Run production-only dependency audit
+        shell: bash
+        run: |
+          npm audit --omit=dev --json > npm-audit-production.json || true
+
+      - name: Classify findings using lockfile installation metadata
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const full = JSON.parse(fs.readFileSync('npm-audit-full.json', 'utf8'));
+          const production = JSON.parse(fs.readFileSync('npm-audit-production.json', 'utf8'));
+
+          function summarize(label, audit) {
+            const vulnerabilities = audit.vulnerabilities ?? {};
+            const counts = audit.metadata?.vulnerabilities ?? {};
+            console.log(`\n## ${label}`);
+            console.log(JSON.stringify(counts, null, 2));
+
+            for (const [name, finding] of Object.entries(vulnerabilities)) {
+              const nodes = finding.nodes ?? [];
+              const classifications = [...new Set(nodes.map((node) => {
+                const entry = lock.packages?.[node];
+                if (!entry) return 'unresolved-from-lockfile';
+                return entry.dev ? 'development-only-lock-entry' : 'production-reachable-lock-entry';
+              }))];
+              console.log(JSON.stringify({
+                package: name,
+                severity: finding.severity,
+                isDirect: finding.isDirect,
+                range: finding.range,
+                nodes,
+                installationClassification: classifications,
+                via: (finding.via ?? []).map((item) =>
+                  typeof item === 'string' ? item : {
+                    name: item.name,
+                    title: item.title,
+                    range: item.range,
+                    url: item.url
+                  }
+                ),
+                fixAvailable: finding.fixAvailable
+              }, null, 2));
+            }
+          }
+
+          summarize('FULL TREE', full);
+          summarize('PRODUCTION-ONLY TREE', production);
+          NODE
+
+      - name: Upload raw audit reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit-reports
+          path: |
+            npm-audit-full.json
+            npm-audit-production.json
+          if-no-files-found: error
+          retention-days: 30
