@@ -1,3 +1,4 @@
+import { analyzeReachability } from "../../analysis/reachability";
 import type { BasicBlock } from "../../analysis/cfg";
 
 export interface ControlFlowAnomalyReport {
@@ -13,25 +14,8 @@ export function analyzeControlFlowAnomalies(
     return { unreachableBlocks: [], jumpChains: [], dispatcherLoops: [] };
   }
 
-  const blockByStart = new Map(blocks.map((b) => [b.start, b]));
-  const reachable = new Set<number>([blocks[0].start]);
-  const queue = [blocks[0].start];
-
-  while (queue.length > 0) {
-    const start = queue.shift()!;
-    const block = blockByStart.get(start);
-    if (!block) continue;
-    for (const succ of block.successors) {
-      if (!reachable.has(succ)) {
-        reachable.add(succ);
-        queue.push(succ);
-      }
-    }
-  }
-
-  const unreachableBlocks = blocks
-    .filter((b) => !reachable.has(b.start))
-    .map((b) => b.id);
+  const reachability = analyzeReachability(blocks);
+  const unreachableStarts = new Set(reachability.unreachableBlockStarts);
 
   const jumpChains: Array<{ from: number; to: number }> = [];
   for (const block of blocks) {
@@ -49,8 +33,17 @@ export function analyzeControlFlowAnomalies(
   }
 
   const dispatcherLoops = blocks
-    .filter((b) => b.successors.length >= 4 && b.successors.some((s) => s <= b.start))
-    .map((b) => b.id);
+    .filter((block) =>
+      block.successors.length >= 4 &&
+      block.successors.some((successor) => successor <= block.start)
+    )
+    .map((block) => block.id);
 
-  return { unreachableBlocks, jumpChains, dispatcherLoops };
+  return {
+    unreachableBlocks: blocks
+      .filter((block) => unreachableStarts.has(block.start))
+      .map((block) => block.id),
+    jumpChains,
+    dispatcherLoops
+  };
 }
