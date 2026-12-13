@@ -72,6 +72,21 @@ const unionInto = <T>(target: Set<T>, source: Iterable<T>): boolean => {
 const cloneState = (state: ReachingState): ReachingState =>
   new Map<number, DefinitionSet>([...state].map(([register, definitions]) => [register, new Set(definitions)] as const));
 
+const registerSetsEqual = (a: RegisterSet, b: RegisterSet): boolean => {
+  if (a.size !== b.size) return false;
+  for (const value of a) if (!b.has(value)) return false;
+  return true;
+};
+
+const reachingStatesEqual = (a: ReachingState, b: ReachingState): boolean => {
+  if (a.size !== b.size) return false;
+  for (const [register, definitions] of a) {
+    const other = b.get(register);
+    if (!other || !registerSetsEqual(definitions, other)) return false;
+  }
+  return true;
+};
+
 function addWarning(
   diagnostics: AnalysisWarning[],
   severity: AnalysisWarning["severity"],
@@ -183,9 +198,12 @@ function instructionNodes(
       if (bundle?.kind === "fastcall") {
         // The fast-success effect is transferred only along the continuation edge.
         // The fallback path is represented by its ordinary CFG instructions.
-        effects = getRegisterEffects(instruction, [], bundle.pairedCall);
+        effects = getRegisterEffects(instruction, [], bundle.fastcallValidation === "valid" ? bundle.pairedCall : undefined);
       } else if (bundle?.kind === "closure") {
-        effects = getRegisterEffects(instruction, bundle.captures ?? []);
+        effects = getRegisterEffects(
+          instruction,
+          bundle.captureValidation === "valid" ? bundle.captures ?? [] : []
+        );
       } else {
         effects = getRegisterEffects(instruction);
       }
@@ -357,6 +375,7 @@ function edgeFastEffects(
   const node = nodes.get(last.pc);
   if (node?.semantic?.kind !== "fastcall") return undefined;
   const bundle = node.semantic;
+  if (bundle.fastcallValidation !== "valid") return undefined;
   if (successorStart !== bundle.fastSuccessContinuationPC) return undefined;
   const rawEffects = getRegisterEffects(last, [], bundle.pairedCall);
   if (!rawEffects.fastSuccess) {
@@ -472,6 +491,31 @@ export function analyzeRegisters(
       addWarning(diagnostics, "error", `FASTCALL at PC ${bundle.pc} is missing its fast-success CFG edge`, `PC ${bundle.pc}`);
     }
   }
+  const predecessorsById = new Map<number, BasicBlock[]>();
+  const successorsById = new Map<number, BasicBlock[]>();
+
+  for (const block of blocks) {
+    predecessorsById.set(block.id, []);
+    successorsById.set(block.id, []);
+  }
+
+  for (const block of blocks) {
+    const seenSuccessors = new Set<number>();
+
+    for (const successorStart of block.successors) {
+      const successor = blockByStart.get(successorStart);
+      if (!successor || seenSuccessors.has(successor.id)) continue;
+
+      seenSuccessors.add(successor.id);
+      successorsById.get(block.id)!.push(successor);
+      predecessorsById.get(successor.id)!.push(block);
+    }
+  }
+
+  // Seed every block, including disconnected CFG components.
+  const backwardOrder = [...blocks].reverse();
+  const forwardOrder = [...blocks];
+
   const usableMaxStack = Number.isInteger(maxStack) && maxStack > 0 ? maxStack : 0;
   const blockUse = new Map<number, RegisterSet>();
   const blockDef = new Map<number, RegisterSet>();
@@ -498,109 +542,212 @@ export function analyzeRegisters(
   const liveIn = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set<number>()] as const));
   const liveOut = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set<number>()] as const));
   let livenessIterations = 0;
-  let changed = true;
-  while (changed && livenessIterations < Math.max(1, blocks.length * (usableMaxStack + 1) * 2)) {
-    changed = false;
+  const livenessLimit = Math.max(
+    1,
+    blocks.length * (usableMaxStack + 1) * Math.max(2, blocks.length + 1) * 2
+  );
+  const livenessQueue = [...backwardOrder];
+  const livenessQueued = new Set(livenessQueue.map((block) => block.id));
+  let livenessCursor = 0;
+
+  while (livenessCursor < livenessQueue.length && livenessIterations < livenessLimit) {
+    const block = livenessQueue[livenessCursor++];
+    livenessQueued.delete(block.id);
     livenessIterations++;
-    for (let index = blocks.length - 1; index >= 0; index--) {
-      const block = blocks[index];
-      const out = new Set<number>();
-      for (const successorStart of block.successors) {
-        const successor = blockByStart.get(successorStart);
-        if (!successor) continue;
-        const edge = edgeFastEffects(block, successorStart, nodes, usableMaxStack, diagnostics);
-        unionInto(out, applyEdgeEffectsToLive(liveIn.get(successor.id) ?? new Set(), edge));
-      }
-      const input = new Set(blockUse.get(block.id) ?? []);
-      const outMinusDef = new Set([...out].filter((register) => !(blockDef.get(block.id) ?? new Set()).has(register)));
-      unionInto(input, outMinusDef);
-      if (sorted(out).join(",") !== sorted(liveOut.get(block.id) ?? []).join(",")) {
-        liveOut.set(block.id, out);
-        changed = true;
-      }
-      if (sorted(input).join(",") !== sorted(liveIn.get(block.id) ?? []).join(",")) {
-        liveIn.set(block.id, input);
-        changed = true;
+
+    const out = new Set<number>();
+    for (const successor of successorsById.get(block.id) ?? []) {
+      const edge = edgeFastEffects(block, successor.start, nodes, usableMaxStack, diagnostics);
+      unionInto(
+        out,
+        applyEdgeEffectsToLive(liveIn.get(successor.id) ?? new Set(), edge)
+      );
+    }
+
+    const input = new Set(blockUse.get(block.id) ?? []);
+    const outMinusDef = new Set(
+      [...out].filter((register) => !(blockDef.get(block.id) ?? new Set()).has(register))
+    );
+    unionInto(input, outMinusDef);
+
+    const liveInChanged = !registerSetsEqual(input, liveIn.get(block.id) ?? new Set());
+    const liveOutChanged = !registerSetsEqual(out, liveOut.get(block.id) ?? new Set());
+
+    if (liveOutChanged) liveOut.set(block.id, out);
+    if (liveInChanged) liveIn.set(block.id, input);
+
+    // A predecessor's output depends on this block's live-in.
+    if (liveInChanged) {
+      for (const predecessor of predecessorsById.get(block.id) ?? []) {
+        if (livenessQueued.has(predecessor.id)) continue;
+        livenessQueued.add(predecessor.id);
+        livenessQueue.push(predecessor);
       }
     }
   }
-  if (changed) addWarning(diagnostics, "error", "Liveness fixed-point iteration did not converge within the conservative iteration bound");
+
+  if (livenessCursor < livenessQueue.length) {
+    addWarning(diagnostics, "error", "Liveness fixed-point iteration did not converge within the conservative iteration bound");
+  }
+
 
   const openIn = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set<number>()] as const));
   const openOut = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set()]));
   let openIterations = 0;
-  changed = true;
-  while (changed && openIterations < Math.max(1, blocks.length * (usableMaxStack + 1) * 2)) {
-    changed = false;
+  const openLimit = Math.max(
+    1,
+    blocks.length * (usableMaxStack + 1) * Math.max(2, blocks.length + 1) * 2
+  );
+  const openQueue = [...forwardOrder];
+  const openQueued = new Set(openQueue.map((block) => block.id));
+  let openCursor = 0;
+
+  while (openCursor < openQueue.length && openIterations < openLimit) {
+    const block = openQueue[openCursor++];
+    openQueued.delete(block.id);
     openIterations++;
-    for (const block of blocks) {
-      const incoming = new Set<number>();
-      for (const predecessor of blocks) {
-        if (!predecessor.successors.includes(block.start)) continue;
-        unionInto(incoming, openOut.get(predecessor.id) ?? []);
-      }
-      const state = new Set(incoming);
-      for (const instruction of block.instructions) {
-        const node = nodes.get(instruction.pc);
-        if (!node) continue;
-        for (const item of node.effects.ordered ?? []) {
-          if (item.kind === "capture-reference" && item.sourceRegister !== undefined) state.add(item.sourceRegister);
+
+    const incoming = new Set<number>();
+    for (const predecessor of predecessorsById.get(block.id) ?? []) {
+      unionInto(incoming, openOut.get(predecessor.id) ?? []);
+    }
+
+    const state = new Set(incoming);
+    for (const instruction of block.instructions) {
+      const node = nodes.get(instruction.pc);
+      if (!node) continue;
+
+      for (const item of node.effects.ordered ?? []) {
+        if (item.kind === "capture-reference" && item.sourceRegister !== undefined) {
+          state.add(item.sourceRegister);
         }
-        if (node.effects.closeUpvaluesFrom !== undefined) {
-          for (const register of [...state]) if (register >= node.effects.closeUpvaluesFrom) state.delete(register);
+      }
+
+      if (node.effects.closeUpvaluesFrom !== undefined) {
+        for (const register of [...state]) {
+          if (register >= node.effects.closeUpvaluesFrom) state.delete(register);
         }
       }
-      if (sorted(incoming).join(",") !== sorted(openIn.get(block.id) ?? []).join(",")) {
-        openIn.set(block.id, incoming);
-        changed = true;
-      }
-      if (sorted(state).join(",") !== sorted(openOut.get(block.id) ?? []).join(",")) {
-        openOut.set(block.id, state);
-        changed = true;
+    }
+
+    const outChanged = !registerSetsEqual(
+      state,
+      openOut.get(block.id) ?? new Set()
+    );
+
+    if (!registerSetsEqual(incoming, openIn.get(block.id) ?? new Set())) {
+      openIn.set(block.id, incoming);
+    }
+
+    if (outChanged) {
+      openOut.set(block.id, state);
+
+      for (const successor of successorsById.get(block.id) ?? []) {
+        if (openQueued.has(successor.id)) continue;
+        openQueued.add(successor.id);
+        openQueue.push(successor);
       }
     }
   }
-  if (changed) addWarning(diagnostics, "error", "Open REF-capture fixed-point iteration did not converge");
+
+  if (openCursor < openQueue.length) {
+    addWarning(diagnostics, "error", "Open REF-capture fixed-point iteration did not converge");
+  }
+
 
   const rdIn = new Map<number, ReachingState>(blocks.map((block) => [block.id, new Map<number, DefinitionSet>()] as const));
   const rdOut = new Map<number, ReachingState>(blocks.map((block) => [block.id, new Map<number, DefinitionSet>()] as const));
   let reachingIterations = 0;
-  const reachingIterationLimit = Math.max(1, blocks.length * (blocks.reduce((total, block) => total + block.instructions.length, 0) + 1) * 2);
-  changed = true;
-  while (changed && reachingIterations < reachingIterationLimit) {
-    changed = false;
+  const totalInstructions = blocks.reduce(
+    (total, block) => total + block.instructions.length,
+    0
+  );
+  const reachingIterationLimit = Math.max(
+    1,
+    blocks.length *
+      (usableMaxStack + totalInstructions + 1) *
+      Math.max(2, blocks.length + 1) *
+      2
+  );
+  const reachingQueue = [...forwardOrder];
+  const reachingQueued = new Set(reachingQueue.map((block) => block.id));
+  let reachingCursor = 0;
+
+  while (
+    reachingCursor < reachingQueue.length &&
+    reachingIterations < reachingIterationLimit
+  ) {
+    const block = reachingQueue[reachingCursor++];
+    reachingQueued.delete(block.id);
     reachingIterations++;
-    for (const block of blocks) {
-      const incoming: ReachingState = new Map();
-      for (const predecessor of blocks) {
-        if (!predecessor.successors.includes(block.start)) continue;
-        const predecessorState = cloneState(rdOut.get(predecessor.id) ?? new Map());
-        const edge = edgeFastEffects(predecessor, block.start, nodes, usableMaxStack, diagnostics);
-        const predecessorRefs = new Set(openOut.get(predecessor.id) ?? []);
-        applyEdgeEffectsForward(predecessorState, predecessorRefs, edge, predecessor.instructions.at(-1)?.pc ?? predecessor.start);
-        mergeReaching(incoming, predecessorState);
-      }
-      const state = cloneState(incoming);
-      const refs = new Set(openIn.get(block.id) ?? []);
-      for (const instruction of block.instructions) {
-        const node = nodes.get(instruction.pc);
-        if (node) applyForwardEffects(node, state, refs, instruction.pc);
-      }
-      if (JSON.stringify([...incoming].map(([r, d]) => [r, sorted(d)])) !== JSON.stringify([...rdIn.get(block.id)!].map(([r, d]) => [r, sorted(d)]))) {
-        rdIn.set(block.id, incoming);
-        changed = true;
-      }
-      if (JSON.stringify([...state].map(([r, d]) => [r, sorted(d)])) !== JSON.stringify([...rdOut.get(block.id)!].map(([r, d]) => [r, sorted(d)]))) {
-        rdOut.set(block.id, state);
-        changed = true;
+
+    const incoming: ReachingState = new Map();
+
+    for (const predecessor of predecessorsById.get(block.id) ?? []) {
+      const predecessorState = cloneState(
+        rdOut.get(predecessor.id) ?? new Map()
+      );
+      const edge = edgeFastEffects(
+        predecessor,
+        block.start,
+        nodes,
+        usableMaxStack,
+        diagnostics
+      );
+      const predecessorRefs = new Set(openOut.get(predecessor.id) ?? []);
+
+      applyEdgeEffectsForward(
+        predecessorState,
+        predecessorRefs,
+        edge,
+        predecessor.instructions.at(-1)?.pc ?? predecessor.start
+      );
+      mergeReaching(incoming, predecessorState);
+    }
+
+    const state = cloneState(incoming);
+    const refs = new Set(openIn.get(block.id) ?? []);
+
+    for (const instruction of block.instructions) {
+      const node = nodes.get(instruction.pc);
+      if (node) applyForwardEffects(node, state, refs, instruction.pc);
+    }
+
+    const inChanged = !reachingStatesEqual(
+      incoming,
+      rdIn.get(block.id) ?? new Map()
+    );
+    const outChanged = !reachingStatesEqual(
+      state,
+      rdOut.get(block.id) ?? new Map()
+    );
+
+    if (inChanged) rdIn.set(block.id, incoming);
+
+    if (outChanged) {
+      rdOut.set(block.id, state);
+
+      for (const successor of successorsById.get(block.id) ?? []) {
+        if (reachingQueued.has(successor.id)) continue;
+        reachingQueued.add(successor.id);
+        reachingQueue.push(successor);
       }
     }
   }
-  if (changed) addWarning(diagnostics, "error", "Reaching-definitions fixed-point iteration did not converge");
+
+  if (reachingCursor < reachingQueue.length) {
+    addWarning(diagnostics, "error", "Reaching-definitions fixed-point iteration did not converge");
+  }
+
 
   const defUse: RegisterUse[] = [];
   const facts: InstructionRegisterFacts[] = [];
   const safeReuseAfterPC: Record<number, number[]> = {};
+  const allRegisters = Array.from(
+    { length: usableMaxStack },
+    (_, register) => register
+  );
+
   for (const block of blocks) {
     let live = new Set(liveOut.get(block.id) ?? []);
     const liveAfterByPC = new Map<number, RegisterSet>();
@@ -623,9 +770,10 @@ export function analyzeRegisters(
         defUse.push({ register, instructionPC: instruction.pc, reachingDefinitions: definitions });
       };
       const before = cloneState(reaching);
+      const openBefore = new Set(refs);
       applyForwardEffects(node, reaching, refs, instruction.pc, (register, definitions) => use(register, definitions));
       if (node.semantic?.kind === "fastcall" && node.semantic.pairedCall) {
-        const fast = getRegisterEffects(instruction, [], node.semantic.pairedCall).fastSuccess;
+        const fast = getRegisterEffects(instruction, [], node.semantic.fastcallValidation === "valid" ? node.semantic.pairedCall : undefined).fastSuccess;
         for (const range of fast?.reads ?? []) {
           const expanded = expandRange(range, usableMaxStack, diagnostics, `FASTCALL fast edge at PC ${instruction.pc}`);
           for (const register of expanded) use(register, sorted(before.get(register) ?? []));
@@ -634,43 +782,31 @@ export function analyzeRegisters(
       const liveAfter = liveAfterByPC.get(instruction.pc) ?? new Set<number>();
       const liveBefore = new Set(liveAfter);
       orderedInstructionTransfer(node, liveBefore);
-      // Reconstruct open-before by replaying the block prefix from its input.
-      const prefixRefs = new Set(openIn.get(block.id) ?? []);
-      for (const prior of block.instructions) {
-        if (prior.pc >= instruction.pc) break;
-        const priorNode = nodes.get(prior.pc);
-        for (const item of priorNode?.effects.ordered ?? []) {
-          if (item.kind === "capture-reference" && item.sourceRegister !== undefined) prefixRefs.add(item.sourceRegister);
-        }
-        if (priorNode?.effects.closeUpvaluesFrom !== undefined) {
-          for (const register of [...prefixRefs]) if (register >= priorNode.effects.closeUpvaluesFrom) prefixRefs.delete(register);
-        }
-      }
       const openAfter = new Set(refs);
       const definitions = new Set(node.effects.writes);
       for (const item of node.effects.ordered ?? []) {
         if (item.kind === "write" && item.destinationRegister !== undefined) definitions.add(item.destinationRegister);
       }
       if (node.semantic?.kind === "fastcall" && node.semantic.pairedCall) {
-        const fastSuccess = getRegisterEffects(instruction, [], node.semantic.pairedCall).fastSuccess;
+        const fastSuccess = getRegisterEffects(instruction, [], node.semantic.fastcallValidation === "valid" ? node.semantic.pairedCall : undefined).fastSuccess;
         for (const range of fastSuccess?.writes ?? []) {
           unionInto(definitions, expandRange(range, usableMaxStack, diagnostics, `FASTCALL fast edge at PC ${instruction.pc}`));
         }
         if (fastSuccess?.indirectClobber === "open-ref-upvalues") {
-          unionInto(definitions, prefixRefs);
+          unionInto(definitions, openBefore);
         }
       }
       if (node.effects.indirectClobber === "open-ref-upvalues") {
-        unionInto(definitions, prefixRefs);
+        unionInto(definitions, openBefore);
       }
-      const maxRegisterSet = new Set<number>();
-      for (let register = 0; register < usableMaxStack; register++) maxRegisterSet.add(register);
-      safeReuseAfterPC[instruction.pc] = sorted([...maxRegisterSet].filter((register) => !liveAfter.has(register) && !openAfter.has(register)));
+      safeReuseAfterPC[instruction.pc] = allRegisters.filter(
+        (register) => !liveAfter.has(register) && !openAfter.has(register)
+      );
       facts.push({
         pc: instruction.pc,
         uses: sorted(uses),
         definitions: sorted(definitions),
-        openRefsBefore: sorted(prefixRefs),
+        openRefsBefore: sorted(openBefore),
         openRefsAfter: sorted(openAfter),
         liveBefore: sorted(liveBefore),
         liveAfter: sorted(liveAfter),

@@ -173,4 +173,49 @@ describe("register-aware IR", () => {
       pc: 3
     });
   });
+
+  it("marks referenceOpenAfterCapture as unknown when register facts are unavailable", () => {
+    const child: Prototype = {
+      id: 5,
+      numUpvals: 1,
+      instructions: [],
+      constants: [],
+      children: []
+    };
+    const proto: Prototype = {
+      id: 4,
+      maxStackSize: 3,
+      numUpvals: 0,
+      childIds: [5],
+      children: [child],
+      constants: [],
+      instructions: [
+        ins("LOADN", 0, { a: 1, d: 42 }),
+        ins("NEWCLOSURE", 1, { a: 2, d: 0 }),
+        ins("CAPTURE", 2, {
+          a: 1,
+          b: 1,
+          isCaptureSlot: true,
+          captureOwnerPC: 1
+        }),
+        ins("RETURN", 3, { a: 0, b: 1, controlFlow: "return" })
+      ]
+    };
+    const semantic = buildSemanticInstructions(proto, [proto, child]);
+    const analysis: PrototypeAnalysis = {
+      prototypeId: proto.id,
+      blocks: buildCFG(proto.instructions),
+      semanticInstructions: semantic.instructions,
+      diagnostics: semantic.warnings
+    };
+    const ir = liftPrototypeToIR(proto, analysis);
+    const closure = ir.statements.find(
+      (statement) => statement.kind === "assign" && statement.pc === 1
+    );
+
+    if (closure?.kind !== "assign" || closure.value.kind !== "closure") {
+      throw new Error("Expected lifted closure assignment");
+    }
+    expect(closure.value.captures?.[0].referenceOpenAfterCapture).toBe("unknown");
+  });
 });

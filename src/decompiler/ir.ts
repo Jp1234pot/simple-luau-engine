@@ -21,7 +21,7 @@ export interface IRClosureCapture {
   sourceRegister?: number;
   sourceUpvalue?: number;
   reachingDefinitions: number[];
-  referenceOpenAfterCapture: boolean;
+  referenceOpenAfterCapture: boolean | "unknown";
 }
 
 export interface IRRegisterAnalysisSummary {

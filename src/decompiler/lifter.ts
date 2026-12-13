@@ -47,6 +47,21 @@ export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis
     (analysis?.registerAnalysis?.instructionFacts ?? []).map((item) => [item.pc, item] as const)
   );
 
+  const defUseByPCAndRegister = new Map<number, Map<number, readonly number[]>>();
+
+  for (const use of analysis?.registerAnalysis?.defUse ?? []) {
+    let byRegister = defUseByPCAndRegister.get(use.instructionPC);
+
+    if (!byRegister) {
+      byRegister = new Map<number, readonly number[]>();
+      defUseByPCAndRegister.set(use.instructionPC, byRegister);
+    }
+
+    if (!byRegister.has(use.register)) {
+      byRegister.set(use.register, use.reachingDefinitions);
+    }
+  }
+
   const closureCaptures = (pc: number): IRClosureCapture[] | undefined => {
     const semantic = semanticByPC.get(pc);
     if (semantic?.kind !== "closure" || !semantic.captures) return undefined;
@@ -66,16 +81,14 @@ export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis
         ...(kind === "upvalue" && source !== undefined ? { sourceUpvalue: source } : {}),
         reachingDefinitions: isRegisterCapture && source !== undefined
           ? [...(
-              analysis?.registerAnalysis?.defUse.find(
-                (use) => use.instructionPC === pc && use.register === source
-              )?.reachingDefinitions ??
+              defUseByPCAndRegister.get(pc)?.get(source) ??
               facts?.reachingDefinitionsBefore[source] ??
               []
             )]
           : [],
-        referenceOpenAfterCapture: kind === "reference" &&
-          source !== undefined &&
-          Boolean(facts?.openRefsAfter.includes(source))
+        referenceOpenAfterCapture: kind === "reference" && source !== undefined
+          ? (facts ? facts.openRefsAfter.includes(source) : "unknown")
+          : false
       };
     });
   };

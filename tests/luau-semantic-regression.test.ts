@@ -91,6 +91,7 @@ describe("Luau semantic regression: closure captures and CFG boundaries", () => 
     const built = buildSemanticInstructions(root, [root, ...root.children]);
     expect(built.warnings).toEqual([]);
     expect(built.instructions[0].captures?.map((item) => item.a)).toEqual([0, 1, 2]);
+    expect(built.instructions[0].captureValidation).toBe("valid");
     const effects = getRegisterEffects(closure, captures);
     expect(effects.ordered?.map((item) => item.kind)).toEqual([
       "write", "capture-value", "capture-reference", "capture-upvalue"
@@ -168,6 +169,7 @@ describe("Luau semantic regression: closure captures and CFG boundaries", () => 
 
     const result = buildSemanticInstructions(root, [root, ...root.children]);
     expect(result.instructions[0].captures).toHaveLength(1);
+    expect(result.instructions[0].captureValidation).toBe("incomplete");
     expect(result.warnings.some((warning) => /Missing.*mismatched capture descriptor/.test(warning.message))).toBe(true);
   });
 
@@ -183,6 +185,20 @@ describe("Luau semantic regression: closure captures and CFG boundaries", () => 
     analyzeRegisters(root, buildCFG(root.instructions), semantic.instructions);
 
     expect(semantic.warnings.some((warning) => /Invalid CAPTURE kind\/source/.test(warning.message))).toBe(true);
+    expect(semantic.instructions[0].captureValidation).toBe("invalid");
+  });
+
+  it("marks unresolved closure capture counts as unknown", () => {
+    const root = proto([
+      ins(0, "NEWCLOSURE", { a: 2, d: 0 })
+    ]);
+
+    const result = buildSemanticInstructions(root, [root]);
+
+    expect(result.instructions[0].captureValidation).toBe("unknown");
+    expect(result.warnings.some((warning) =>
+      /Unable to resolve capture count/.test(warning.message)
+    )).toBe(true);
   });
 
   it("reports orphan CAPTURE words instead of silently discarding them", () => {
@@ -329,6 +345,44 @@ describe("Luau semantic regression: FASTCALL and FASTCALL3", () => {
 
     expect(result.diagnostics.some((warning) => /continuation does not follow its paired CALL/.test(warning.message))).toBe(true);
     expect(result.diagnostics.some((warning) => /inconsistent fallback\/continuation boundaries/.test(warning.message))).toBe(true);
+  });
+
+  it("marks a misaligned continuation invalid and suppresses fast-success effects", () => {
+    const { root, fast } = fastcallFixture(5);
+    const semantic = semanticFor(root);
+
+    expect(semantic[0].fastcallValidation).toBe("invalid");
+    expect(
+      getRegisterEffects(fast, [], semantic[0].pairedCall).fastSuccess
+    ).toBeDefined();
+    expect(
+      getRegisterEffects(
+        fast,
+        [],
+        semantic[0].fastcallValidation === "valid" ? semantic[0].pairedCall : undefined
+      ).fastSuccess
+    ).toBeUndefined();
+  });
+
+  it("rejects a fallback span containing an unrelated CALL", () => {
+    const root = proto([
+      ins(0, "FASTCALL", {
+        controlFlow: "fastcall",
+        target: 5,
+        fastcallCallPC: 4,
+        fastcallContinuationPC: 5
+      }),
+      ins(1, "MOVE", { a: 5, b: 6 }),
+      ins(2, "CALL", { a: 1, b: 2, c: 1 }),
+      ins(3, "NOP"),
+      ins(4, "CALL", { a: 0, b: 2, c: 1 }),
+      ins(5, "RETURN", { a: 0, b: 1, controlFlow: "return" })
+    ]);
+    const semantic = semanticFor(root);
+
+    expect(semantic[0].fastcallValidation).toBe("invalid");
+    expect(semantic[0].pairedCall?.pc).toBe(4);
+    expect(semantic[0].warnings).toBeUndefined();
   });
 
   it("warns when the encoded paired CALL PC does not exist", () => {
