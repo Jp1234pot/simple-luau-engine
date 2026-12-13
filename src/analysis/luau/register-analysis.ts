@@ -407,7 +407,7 @@ export function analyzeRegisters(
   }
 
   const liveIn = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set<number>()] as const));
-  const liveOut = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set()]));
+  const liveOut = new Map<number, RegisterSet>(blocks.map((block) => [block.id, new Set<number>()] as const));
   let livenessIterations = 0;
   let changed = true;
   while (changed && livenessIterations < Math.max(1, blocks.length * (usableMaxStack + 1) * 2)) {
@@ -474,7 +474,7 @@ export function analyzeRegisters(
   if (changed) addWarning(diagnostics, "error", "Open REF-capture fixed-point iteration did not converge");
 
   const rdIn = new Map<number, ReachingState>(blocks.map((block) => [block.id, new Map<number, DefinitionSet>()] as const));
-  const rdOut = new Map<number, ReachingState>(blocks.map((block) => [block.id, new Map()]));
+  const rdOut = new Map<number, ReachingState>(blocks.map((block) => [block.id, new Map<number, DefinitionSet>()] as const));
   let reachingIterations = 0;
   const reachingIterationLimit = Math.max(1, blocks.length * (blocks.reduce((total, block) => total + block.instructions.length, 0) + 1) * 2);
   changed = true;
