@@ -117,8 +117,13 @@ function expandRange(
       return new Set();
     }
     if (end > maxStackSize) {
-      addWarning(diagnostics, "warning", `Register range [${start}, ${end}) clamped to maxStackSize ${maxStackSize}`, location);
-      end = maxStackSize;
+      addWarning(
+        diagnostics,
+        "error",
+        `Register range [${start}, ${end}) exceeds maxStackSize ${maxStackSize}`,
+        location
+      );
+      return new Set();
     }
   } else {
     // Unknown runtime top/count is conservatively bounded by the prototype stack.
