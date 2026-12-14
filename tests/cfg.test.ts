@@ -343,6 +343,32 @@ describe("CFG boundary and topology", () => {
     )).toEqual([0, 2]);
   });
 
+  it("rejects unsafe PC, instruction-end, and target coordinates", () => {
+    const unsafePC = buildCFGWithDiagnostics([
+      instruction(Number.MAX_SAFE_INTEGER + 1, "return")
+    ]);
+    expect(unsafePC.structurallyValid).toBe(false);
+    expect(unsafePC.diagnostics.some(item =>
+      /Invalid executable instruction PC/.test(item.message)
+    )).toBe(true);
+
+    const unsafeEnd = buildCFGWithDiagnostics([
+      { ...instruction(Number.MAX_SAFE_INTEGER, "return"), size: 1 }
+    ]);
+    expect(unsafeEnd.structurallyValid).toBe(false);
+    expect(unsafeEnd.diagnostics.some(item =>
+      /range end exceeds safe integer precision/.test(item.message)
+    )).toBe(true);
+
+    const unsafeTarget = buildCFGWithDiagnostics([
+      instruction(0, "jump", Number.MAX_SAFE_INTEGER + 1)
+    ]);
+    expect(unsafeTarget.structurallyValid).toBe(false);
+    expect(unsafeTarget.diagnostics.some(item =>
+      /Invalid control-flow target PC/.test(item.message)
+    )).toBe(true);
+  });
+
   it("reports jumps into CAPTURE slots", () => {
     const result = buildCFGWithDiagnostics([
       instruction(0, "jump", 1),
