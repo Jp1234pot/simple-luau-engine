@@ -40,6 +40,8 @@ export function buildCFGWithDiagnostics(
   const closurePCs = new Set(
     sorted.filter(item => CLOSURE_NAMES.has(item.name)).map(item => item.pc)
   );
+  let occupiedUntil = -1;
+  let occupiedByPC: number | undefined;
 
   for (const instruction of sorted) {
     if (!Number.isInteger(instruction.pc) || instruction.pc < 0) {
@@ -50,6 +52,22 @@ export function buildCFGWithDiagnostics(
       warn("error", `Invalid instruction size ${String(instruction.size)}`, instruction.pc);
       continue;
     }
+    if (!instruction.isCaptureSlot && seenPCs.has(instruction.pc)) {
+      warn("error", `Duplicate executable instruction PC ${instruction.pc}`, instruction.pc);
+      continue;
+    }
+    if (instruction.pc < occupiedUntil) {
+      warn(
+        "error",
+        `Instruction at PC ${instruction.pc} overlaps the instruction at PC ${occupiedByPC} (occupied through PC ${occupiedUntil - 1})`,
+        instruction.pc
+      );
+      continue;
+    }
+
+    occupiedUntil = instruction.pc + instruction.size;
+    occupiedByPC = instruction.pc;
+
     if (instruction.isCaptureSlot) {
       captureSlots.add(instruction.pc);
       if (
@@ -61,10 +79,7 @@ export function buildCFGWithDiagnostics(
       }
       continue;
     }
-    if (seenPCs.has(instruction.pc)) {
-      warn("error", `Duplicate executable instruction PC ${instruction.pc}`, instruction.pc);
-      continue;
-    }
+
     seenPCs.add(instruction.pc);
     executable.push(instruction);
   }
