@@ -371,6 +371,8 @@ describe("Luau semantic regression: FASTCALL and FASTCALL3", () => {
 
     expect(result.diagnostics.some((warning) => /continuation does not follow its paired CALL/.test(warning.message))).toBe(true);
     expect(result.diagnostics.some((warning) => /inconsistent fallback\/continuation boundaries/.test(warning.message))).toBe(true);
+    expect(result.instructionFacts).toEqual([]);
+    expect(result.safeReuseAfterPC).toEqual({});
   });
 
   it("marks a misaligned continuation invalid and suppresses fast-success effects", () => {
