@@ -25,6 +25,24 @@ describe("analyzeInput pipeline", () => {
     expect(res.prototypeAnalyses?.[0].registerAnalysis?.instructionFacts.length).toBeGreaterThan(0);
   });
 
+  it("rejects a truncated bytecode stream missing its main prototype index", () => {
+    const luacV4WithoutMainProto = new Uint8Array([
+      0x04, 0x01, 0x01, 0x04, 0x6d, 0x61, 0x69, 0x6e, 0x01,
+      0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
+      0x04, 0x00, 0x2a, 0x00,
+      0x16, 0x00, 0x02, 0x00,
+      0x00, 0x00, 0x01, 0x01, 0x00, 0x00
+    ]);
+
+    const result = analyzeInput(luacV4WithoutMainProto);
+
+    expect(result.prototypes).toHaveLength(0);
+    expect(result.warnings.some((warning) =>
+      warning.severity === "error" &&
+      /missing main prototype index/.test(warning.message)
+    )).toBe(true);
+  });
+
   it("reports unsupported Lua 5.x bytecode without guessing", () => {
     const lua51 = new Uint8Array([0x1b, 0x4c, 0x75, 0x61, 0x51, 0x00]);
     const res = analyzeInput(lua51);
