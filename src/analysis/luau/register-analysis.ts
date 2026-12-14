@@ -194,6 +194,17 @@ function instructionNodes(
         continue;
       }
       const bundle = semanticByPC.get(instruction.pc);
+      if (
+        ((instruction.name === "NEWCLOSURE" || instruction.name === "DUPCLOSURE") && bundle?.kind !== "closure") ||
+        (instruction.name.startsWith("FASTCALL") && bundle?.kind !== "fastcall")
+      ) {
+        addWarning(
+          diagnostics,
+          "error",
+          `Instruction ${instruction.name} at PC ${instruction.pc} is missing its required semantic bundle`,
+          `PC ${instruction.pc}`
+        );
+      }
       let effects: RegisterEffects;
       if (bundle?.kind === "fastcall") {
         // The fast-success effect is transferred only along the continuation edge.
@@ -223,6 +234,14 @@ function instructionNodes(
       addWarning(diagnostics, "error", `Semantic bundle PC does not match its raw instruction PC`, `PC ${item.pc}`);
     }
     if (item.kind === "closure") {
+      if (item.captureValidation !== "valid") {
+        addWarning(
+          diagnostics,
+          "error",
+          `Closure bundle at PC ${item.pc} is not semantically valid (status: ${String(item.captureValidation)})`,
+          `PC ${item.pc}`
+        );
+      }
       const expectedCount = expectedCaptureCount(item.raw, prototype);
       if (expectedCount === undefined) {
         addWarning(diagnostics, "error", `Unable to resolve expected capture count for closure at PC ${item.pc}`, `PC ${item.pc}`);
@@ -264,6 +283,14 @@ function instructionNodes(
       }
     }
     if (item.kind === "fastcall") {
+      if (item.fastcallValidation !== "valid") {
+        addWarning(
+          diagnostics,
+          "error",
+          `FASTCALL bundle at PC ${item.pc} is not semantically valid (status: ${String(item.fastcallValidation)})`,
+          `PC ${item.pc}`
+        );
+      }
       if (!item.pairedCall || item.pairedCall.name !== "CALL") {
         addWarning(diagnostics, "error", `FASTCALL bundle at PC ${item.pc} has no paired CALL`, `PC ${item.pc}`);
       }
@@ -491,6 +518,25 @@ export function analyzeRegisters(
       addWarning(diagnostics, "error", `FASTCALL at PC ${bundle.pc} is missing its fast-success CFG edge`, `PC ${bundle.pc}`);
     }
   }
+  // Register facts are only trustworthy when the CFG and semantic bundles
+  // have passed validation. Returning empty facts is safer than deriving
+  // liveness or reuse claims from incomplete capture/FASTCALL information.
+  if (diagnostics.some((item) => item.severity === "error")) {
+    return {
+      blockLiveness: Object.fromEntries(blocks.map((block) => [
+        block.id,
+        { liveIn: [], liveOut: [] }
+      ])),
+      instructionFacts: [],
+      defUse: [],
+      possiblyOpenRefsIn: Object.fromEntries(blocks.map((block) => [block.id, []])),
+      possiblyOpenRefsOut: Object.fromEntries(blocks.map((block) => [block.id, []])),
+      safeReuseAfterPC: {},
+      diagnostics,
+      iterations: { liveness: 0, reachingDefinitions: 0, openRefs: 0 }
+    };
+  }
+
   const predecessorsById = new Map<number, BasicBlock[]>();
   const successorsById = new Map<number, BasicBlock[]>();
 
