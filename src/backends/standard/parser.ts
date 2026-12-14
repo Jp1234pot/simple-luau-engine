@@ -597,7 +597,10 @@ export function parseLuauBytecode(
     );
   }
 
-  const mainProtoId = reader.isEOF ? prototypes.length - 1 : reader.readVarInt();
+  if (reader.isEOF) {
+    throw new Error("Invalid input: missing main prototype index");
+  }
+  const mainProtoId = reader.readVarInt();
   if (mainProtoId >= protoCount) {
     throw new Error(
       `Invalid input: mainProtoId (${mainProtoId}) exceeds protoCount (${protoCount})`
