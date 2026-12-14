@@ -171,6 +171,13 @@ describe("Luau semantic regression: closure captures and CFG boundaries", () => 
     expect(result.instructions[0].captures).toHaveLength(1);
     expect(result.instructions[0].captureValidation).toBe("incomplete");
     expect(result.warnings.some((warning) => /Missing.*mismatched capture descriptor/.test(warning.message))).toBe(true);
+
+    const analysis = analyzeRegisters(root, buildCFG(root.instructions), result.instructions);
+    expect(analysis.instructionFacts).toEqual([]);
+    expect(analysis.safeReuseAfterPC).toEqual({});
+    expect(analysis.diagnostics.some((warning) =>
+      /not semantically valid/.test(warning.message)
+    )).toBe(true);
   });
 
   it("diagnoses invalid capture kinds and out-of-range sources", () => {
@@ -186,6 +193,25 @@ describe("Luau semantic regression: closure captures and CFG boundaries", () => 
 
     expect(semantic.warnings.some((warning) => /Invalid CAPTURE kind\/source/.test(warning.message))).toBe(true);
     expect(semantic.instructions[0].captureValidation).toBe("invalid");
+  });
+
+  it("fails closed when a closure instruction has no semantic bundle", () => {
+    const root = proto([
+      ins(0, "NEWCLOSURE", { a: 2, d: 0 }),
+      capture(1, 0, 0, 1),
+      ins(2, "RETURN", { a: 0, b: 1, controlFlow: "return" })
+    ], {
+      childIds: [1],
+      children: [child(1, 1)]
+    });
+
+    const result = analyzeRegisters(root, buildCFG(root.instructions), []);
+
+    expect(result.instructionFacts).toEqual([]);
+    expect(result.safeReuseAfterPC).toEqual({});
+    expect(result.diagnostics.some((warning) =>
+      /missing its required semantic bundle/.test(warning.message)
+    )).toBe(true);
   });
 
   it("marks unresolved closure capture counts as unknown", () => {
