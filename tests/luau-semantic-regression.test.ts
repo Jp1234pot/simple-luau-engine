@@ -448,6 +448,20 @@ describe("Luau semantic regression: variadic top state, loops and upvalues", () 
     expect(result.diagnostics.some((warning) => /clamped to maxStackSize/.test(warning.message))).toBe(false);
   });
 
+  it("rejects fixed register ranges that exceed maxStackSize", () => {
+    const root = proto([
+      ins(0, "FORNPREP", { a: 1 })
+    ], { maxStackSize: 3 });
+    const result = analyzeRegisters(root, buildCFG(root.instructions), semanticFor(root));
+
+    expect(result.instructionFacts).toEqual([]);
+    expect(result.safeReuseAfterPC).toEqual({});
+    expect(result.diagnostics.some((warning) =>
+      warning.severity === "error" &&
+      /Register range \[1, 4\) exceeds maxStackSize 3/.test(warning.message)
+    )).toBe(true);
+  });
+
   it("clamps SETLIST's runtime-top value range while preserving the table register read", () => {
     const root = proto([
       ins(0, "SETLIST", { a: 0, b: 6, c: 0 }),
