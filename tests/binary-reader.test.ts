@@ -17,7 +17,7 @@ function expectReaderError(
     return readerError;
   }
 
-  throw new Error(\`Expected BinaryReaderError with code \${code}\`);
+  throw new Error(`Expected BinaryReaderError with code ${code}`);
 }
 
 describe("BinaryReader construction", () => {
