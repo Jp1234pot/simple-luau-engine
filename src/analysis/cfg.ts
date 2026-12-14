@@ -44,12 +44,17 @@ export function buildCFGWithDiagnostics(
   let occupiedByPC: number | undefined;
 
   for (const instruction of sorted) {
-    if (!Number.isInteger(instruction.pc) || instruction.pc < 0) {
+    if (!Number.isSafeInteger(instruction.pc) || instruction.pc < 0) {
       warn("error", `Invalid executable instruction PC ${String(instruction.pc)}`);
       continue;
     }
-    if (!Number.isInteger(instruction.size) || instruction.size <= 0) {
+    if (!Number.isSafeInteger(instruction.size) || instruction.size <= 0) {
       warn("error", `Invalid instruction size ${String(instruction.size)}`, instruction.pc);
+      continue;
+    }
+    const instructionEnd = instruction.pc + instruction.size;
+    if (!Number.isSafeInteger(instructionEnd)) {
+      warn("error", `Instruction range end exceeds safe integer precision at PC ${instruction.pc}`, instruction.pc);
       continue;
     }
     if (!instruction.isCaptureSlot && seenPCs.has(instruction.pc)) {
@@ -65,7 +70,7 @@ export function buildCFGWithDiagnostics(
       continue;
     }
 
-    occupiedUntil = instruction.pc + instruction.size;
+    occupiedUntil = instructionEnd;
     occupiedByPC = instruction.pc;
 
     if (instruction.isCaptureSlot) {
@@ -89,6 +94,10 @@ export function buildCFGWithDiagnostics(
 
   for (const instruction of executable) {
     if (instruction.target === undefined) continue;
+    if (!Number.isSafeInteger(instruction.target) || instruction.target < 0) {
+      warn("error", `Invalid control-flow target PC ${String(instruction.target)}`, instruction.pc);
+      continue;
+    }
     if (captureSlots.has(instruction.target)) {
       warn("error", `Control-flow target PC ${instruction.target} enters a CAPTURE slot`, instruction.pc);
     } else if (!byPC.has(instruction.target)) {
