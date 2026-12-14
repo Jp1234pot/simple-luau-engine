@@ -128,6 +128,16 @@ function resolveImportPath(
   return parts.join(".");
 }
 
+function readBoolean(reader: BinaryReader, context: string): boolean {
+  const value = reader.readU8();
+  if (value !== 0 && value !== 1) {
+    throw new Error(
+      `Invalid input: ${context} must be encoded as 0 or 1 (received ${value})`
+    );
+  }
+  return value === 1;
+}
+
 function resolveStringRef(
   index: number,
   stringTable: string[],
@@ -301,7 +311,7 @@ export function parseLuauBytecode(
     const maxStackSize = reader.readU8();
     const numParams = reader.readU8();
     const numUpvals = reader.readU8();
-    const isVararg = reader.readU8() !== 0;
+    const isVararg = readBoolean(reader, `proto_${id} isVararg`);
 
     if (numParams > maxStackSize && maxStackSize > 0) {
       throw new Error(
@@ -369,7 +379,7 @@ export function parseLuauBytecode(
           constants.push({
             index: k,
             kind: "boolean",
-            value: reader.readU8() !== 0
+            value: readBoolean(reader, `proto_${id}:K(${k}) boolean`)
           });
           break;
         case LBC_CONSTANT_NUMBER:
@@ -498,7 +508,7 @@ export function parseLuauBytecode(
       resolveStringRef(debugNameIdx, stringTable, `proto_${id}:debugName`) ??
       `proto_${id}`;
 
-    const lineInfoEnabled = reader.readU8() !== 0;
+    const lineInfoEnabled = readBoolean(reader, `proto_${id} lineInfoEnabled`);
     if (lineInfoEnabled) {
       const lineGapLog2 = reader.readU8();
       if (lineGapLog2 > 24) {
@@ -513,7 +523,7 @@ export function parseLuauBytecode(
       }
     }
 
-    const debugInfoEnabled = reader.readU8() !== 0;
+    const debugInfoEnabled = readBoolean(reader, `proto_${id} debugInfoEnabled`);
     if (debugInfoEnabled) {
       const sizeLocvars = reader.readVarInt();
       if (sizeLocvars > limits.maxLocvarsPerProto) {
@@ -597,7 +607,10 @@ export function parseLuauBytecode(
     );
   }
 
-  const mainProtoId = reader.isEOF ? prototypes.length - 1 : reader.readVarInt();
+  if (reader.isEOF) {
+    throw new Error("Invalid input: missing main prototype index");
+  }
+  const mainProtoId = reader.readVarInt();
   if (mainProtoId >= protoCount) {
     throw new Error(
       `Invalid input: mainProtoId (${mainProtoId}) exceeds protoCount (${protoCount})`

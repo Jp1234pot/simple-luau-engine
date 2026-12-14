@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { buildCFG } from "../src/analysis/cfg";
+import {
+  buildCFG,
+  buildCFGWithDiagnostics
+} from "../src/analysis/cfg";
 import {
   decodeWords,
   validateJumpTargets
@@ -295,4 +298,131 @@ describe("CFG boundary and topology", () => {
     expect(reachable.has(1)).toBe(false);
     expect(reachable.has(2)).toBe(true);
   });
+
+  it("reports duplicate executable PCs without crashing", () => {
+    const result = buildCFGWithDiagnostics([
+      instruction(0, "next"),
+      instruction(1, "next"),
+      instruction(1, "return"),
+      instruction(2, "return")
+    ]);
+
+    expect(result.diagnostics.some(item =>
+      item.severity === "error" &&
+      item.message.includes("Duplicate executable instruction PC 1")
+    )).toBe(true);
+    expect(result.blocks.length).toBeGreaterThan(0);
+  });
+
+  it("reports targets that are not executable instruction boundaries", () => {
+    const result = buildCFGWithDiagnostics([
+      instruction(0, "jump", 8),
+      instruction(1, "return")
+    ]);
+
+    expect(result.diagnostics.some(item =>
+      item.severity === "error" &&
+      item.message.includes("not an executable instruction boundary")
+    )).toBe(true);
+  });
+
+  it("rejects overlapping executable instruction ranges and preserves safe blocks", () => {
+    const result = buildCFGWithDiagnostics([
+      { ...instruction(0, "next"), size: 2 },
+      instruction(1, "return"),
+      instruction(2, "return")
+    ]);
+
+    expect(result.structurallyValid).toBe(false);
+    expect(result.diagnostics.some(item =>
+      item.severity === "error" &&
+      item.message.includes("Instruction at PC 1 overlaps the instruction at PC 0")
+    )).toBe(true);
+    expect(result.blocks.flatMap(block =>
+      block.instructions.map(item => item.pc)
+    )).toEqual([0, 2]);
+  });
+
+  it("rejects unsafe PC, instruction-end, and target coordinates", () => {
+    const unsafePC = buildCFGWithDiagnostics([
+      instruction(Number.MAX_SAFE_INTEGER + 1, "return")
+    ]);
+    expect(unsafePC.structurallyValid).toBe(false);
+    expect(unsafePC.diagnostics.some(item =>
+      /Invalid executable instruction PC/.test(item.message)
+    )).toBe(true);
+
+    const unsafeEnd = buildCFGWithDiagnostics([
+      { ...instruction(Number.MAX_SAFE_INTEGER, "return"), size: 1 }
+    ]);
+    expect(unsafeEnd.structurallyValid).toBe(false);
+    expect(unsafeEnd.diagnostics.some(item =>
+      /range end exceeds safe integer precision/.test(item.message)
+    )).toBe(true);
+
+    const unsafeTarget = buildCFGWithDiagnostics([
+      instruction(0, "jump", Number.MAX_SAFE_INTEGER + 1)
+    ]);
+    expect(unsafeTarget.structurallyValid).toBe(false);
+    expect(unsafeTarget.diagnostics.some(item =>
+      /Invalid control-flow target PC/.test(item.message)
+    )).toBe(true);
+  });
+
+  it("reports jumps into CAPTURE slots", () => {
+    const result = buildCFGWithDiagnostics([
+      instruction(0, "jump", 1),
+      {
+        ...instruction(1, "next"),
+        name: "CAPTURE",
+        isCaptureSlot: true,
+        captureOwnerPC: 0
+      },
+      instruction(2, "return")
+    ]);
+
+    expect(result.diagnostics.some(item =>
+      item.severity === "error" &&
+      item.message.includes("enters a CAPTURE slot")
+    )).toBe(true);
+  });
+
+  it("reports orphan CAPTURE descriptors", () => {
+    const result = buildCFGWithDiagnostics([
+      instruction(0, "next"),
+      {
+        ...instruction(1, "next"),
+        name: "CAPTURE",
+        isCaptureSlot: true
+      },
+      instruction(2, "return")
+    ]);
+
+    expect(result.diagnostics.some(item =>
+      item.severity === "error" &&
+      item.message.includes("Orphan CAPTURE descriptor")
+    )).toBe(true);
+  });
+
+  it("reports unreachable blocks as informational, not structural errors", () => {
+    const result = buildCFGWithDiagnostics([
+      instruction(0, "jump", 2),
+      instruction(1, "return"),
+      instruction(2, "return")
+    ]);
+
+    const unreachableId = result.blocks.find(block => block.start === 1)?.id;
+
+    expect(unreachableId).toBeDefined();
+    expect(result.unreachableBlocks).toContain(unreachableId);
+    expect(result.diagnostics.some(item =>
+      item.severity === "info" &&
+      item.message.includes("Unreachable basic block")
+    )).toBe(true);
+    expect(result.diagnostics.some(item =>
+      item.severity === "error" &&
+      item.message.includes("Unreachable basic block")
+    )).toBe(false);
+  });
+
 });

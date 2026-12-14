@@ -2,6 +2,7 @@ import type {
   AnalysisOptions,
   AnalysisResult,
   AnalysisWarning,
+  PrototypeAnalysis,
   OpcodeSpec,
   Prototype
 } from "./types";
@@ -25,7 +26,7 @@ import { analyzeTransformed } from "../backends/transformed/pattern-analyzer";
 import { analyzeControlFlowAnomalies } from "../backends/transformed/control-flow";
 import { analyzeVMStructure } from "../backends/virtualized/structure-analyzer";
 import { summarizeCustomVMInstructions } from "../backends/virtualized/instruction-model";
-import { buildCFG } from "../analysis/cfg";
+import { buildCFGWithDiagnostics } from "../analysis/cfg";
 import { buildSemanticInstructions } from "../analysis/luau/semantic-instructions";
 import { analyzeRegisters } from "../analysis/luau/register-analysis";
 import { computeAnalysisConfidence } from "../analysis/confidence";
@@ -238,25 +239,56 @@ export function analyzeInput(
 
     let hasTransformWarnings = classification.category === "transformed-luau";
     let suspectedVM = false;
+    const prototypeAnalyses: PrototypeAnalysis[] = [];
 
     for (const proto of parsed.prototypes) {
       const patternReport = analyzeTransformed(proto.instructions);
-      const cfg = buildCFG(proto.instructions);
+      const cfgResult = buildCFGWithDiagnostics(proto.instructions);
+      const cfg = cfgResult.blocks;
       const cfAnomalies = analyzeControlFlowAnomalies(cfg);
       const vmReport = analyzeVMStructure(proto.instructions);
 
       appendUniqueWarnings(warnings, patternReport.warnings);
+      let semanticInstructions: ReturnType<typeof buildSemanticInstructions>["instructions"] | undefined;
+      let semanticWarnings: AnalysisWarning[] = [];
       try {
         const semantic = buildSemanticInstructions(proto, parsed.prototypes);
-        const registerAnalysis = analyzeRegisters(proto, cfg, semantic.instructions);
-        appendUniqueWarnings(warnings, [...semantic.warnings, ...registerAnalysis.diagnostics]);
+        semanticInstructions = semantic.instructions;
+        semanticWarnings = [...semantic.warnings];
+        const registerAnalysis = cfgResult.structurallyValid
+          ? analyzeRegisters(proto, cfg, semantic.instructions)
+          : undefined;
+        const diagnostics = [
+          ...cfgResult.diagnostics,
+          ...semantic.warnings,
+          ...(registerAnalysis?.diagnostics ?? [])
+        ];
+        appendUniqueWarnings(warnings, diagnostics);
+        prototypeAnalyses.push({
+          prototypeId: proto.id,
+          blocks: cfg,
+          semanticInstructions: semantic.instructions,
+          ...(registerAnalysis ? { registerAnalysis } : {}),
+          diagnostics
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        appendUniqueWarnings(warnings, [{
+        const diagnostics: AnalysisWarning[] = [
+          ...cfgResult.diagnostics,
+          ...semanticWarnings,
+          {
           severity: "error",
           message: `Luau semantic/register analysis failed: ${message}`,
           location: proto.name ?? `proto_${proto.id}`
-        }]);
+          }
+        ];
+        appendUniqueWarnings(warnings, diagnostics);
+        prototypeAnalyses.push({
+          prototypeId: proto.id,
+          blocks: cfg,
+          ...(semanticInstructions ? { semanticInstructions } : {}),
+          diagnostics
+        });
       }
       if (cfAnomalies.unreachableBlocks.length > 0) {
         hasTransformWarnings = true;
@@ -282,8 +314,9 @@ export function analyzeInput(
       version: parsed.version,
       prototypes: parsed.prototypes,
       disassembly: disassembleAll(parsed.prototypes),
-      pseudocode: emitPseudocode(parsed.prototypes),
+      pseudocode: emitPseudocode(parsed.prototypes, prototypeAnalyses),
       warnings,
+      prototypeAnalyses,
       confidence: computeAnalysisConfidence(
         classification,
         parsed.prototypes,

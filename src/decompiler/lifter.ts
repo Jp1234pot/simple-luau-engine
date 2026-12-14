@@ -1,5 +1,7 @@
-import type { Constant, Instruction, Prototype } from "../core/types";
-import type { IRExpr, IRPrototype, IRStmt } from "./ir";
+import type { Constant, Instruction, Prototype, PrototypeAnalysis } from "../core/types";
+import type { InstructionRegisterFacts } from "../analysis/luau/register-analysis";
+import type { SemanticInstruction } from "../analysis/luau/semantic-instructions";
+import type { IRClosureCapture, IRExpr, IRPrototype, IRRegisterFacts, IRStmt } from "./ir";
 
 function reg(index: number): IRExpr {
   return { kind: "reg", index };
@@ -36,12 +38,66 @@ const BIN_OPK_MAP: Record<string, string> = {
   ORK: "or"
 };
 
-export function liftPrototypeToIR(proto: Prototype): IRPrototype {
+export function liftPrototypeToIR(proto: Prototype, analysis?: PrototypeAnalysis): IRPrototype {
   const statements: IRStmt[] = [];
+  const semanticByPC = new Map<number, SemanticInstruction>(
+    (analysis?.semanticInstructions ?? []).map((item) => [item.pc, item] as const)
+  );
+  const factsByPC = new Map<number, InstructionRegisterFacts>(
+    (analysis?.registerAnalysis?.instructionFacts ?? []).map((item) => [item.pc, item] as const)
+  );
+
+  const defUseByPCAndRegister = new Map<number, Map<number, readonly number[]>>();
+
+  for (const use of analysis?.registerAnalysis?.defUse ?? []) {
+    let byRegister = defUseByPCAndRegister.get(use.instructionPC);
+
+    if (!byRegister) {
+      byRegister = new Map<number, readonly number[]>();
+      defUseByPCAndRegister.set(use.instructionPC, byRegister);
+    }
+
+    if (!byRegister.has(use.register)) {
+      byRegister.set(use.register, use.reachingDefinitions);
+    }
+  }
+
+  const closureCaptures = (pc: number): IRClosureCapture[] | undefined => {
+    const semantic = semanticByPC.get(pc);
+    if (semantic?.kind !== "closure" || !semantic.captures) return undefined;
+    const facts = factsByPC.get(pc);
+    return semantic.captures.map((capture) => {
+      const captureKind = capture.a;
+      const source = capture.b;
+      const kind: IRClosureCapture["kind"] =
+        captureKind === 0 ? "value" :
+        captureKind === 1 ? "reference" :
+        captureKind === 2 ? "upvalue" : "unknown";
+      const isRegisterCapture = kind === "value" || kind === "reference";
+      return {
+        capturePC: capture.pc,
+        kind,
+        ...(isRegisterCapture && source !== undefined ? { sourceRegister: source } : {}),
+        ...(kind === "upvalue" && source !== undefined ? { sourceUpvalue: source } : {}),
+        reachingDefinitions: isRegisterCapture && source !== undefined
+          ? [...(
+              defUseByPCAndRegister.get(pc)?.get(source) ??
+              facts?.reachingDefinitionsBefore[source] ??
+              []
+            )]
+          : [],
+        referenceOpenAfterCapture: kind === "reference" && source !== undefined
+          ? (facts ? facts.openRefsAfter.includes(source) : "unknown")
+          : false
+      };
+    });
+  };
   const k = proto.constants;
   let pendingNamecall: { targetReg: number; methodName: string } | null = null;
 
   for (const ins of proto.instructions) {
+    if (ins.isCaptureSlot) continue;
+
     if (pendingNamecall && ins.name !== "CALL") {
       pendingNamecall = null;
     }
@@ -102,11 +158,16 @@ export function liftPrototypeToIR(proto: Prototype): IRPrototype {
           text: `NEWCLOSURE references missing child prototype ${d}`
         });
       } else {
+        const captures = closureCaptures(ins.pc);
         statements.push({
           kind: "assign",
           pc: ins.pc,
           target: `v${a}`,
-          value: { kind: "closure", protoId: child.id }
+          value: {
+            kind: "closure",
+            protoId: child.id,
+            ...(captures ? { captures } : {})
+          }
         });
       }
     } else if (ins.name === "DUPCLOSURE") {
@@ -122,11 +183,16 @@ export function liftPrototypeToIR(proto: Prototype): IRPrototype {
           text: `DUPCLOSURE references invalid closure constant K(${d})`
         });
       } else {
+        const captures = closureCaptures(ins.pc);
         statements.push({
           kind: "assign",
           pc: ins.pc,
           target: `v${a}`,
-          value: { kind: "closure", protoId: closureConstant.raw }
+          value: {
+            kind: "closure",
+            protoId: closureConstant.raw,
+            ...(captures ? { captures } : {})
+          }
         });
       }
     } else if (ins.name === "NAMECALL") {
@@ -197,6 +263,18 @@ export function liftPrototypeToIR(proto: Prototype): IRPrototype {
         target: ins.target ?? ins.pc + ins.size,
         isBackEdge: ins.name === "JUMPBACK" || (ins.target !== undefined && ins.target <= ins.pc)
       });
+    } else if (ins.controlFlow === "fastcall") {
+      const semantic = semanticByPC.get(ins.pc);
+      statements.push({
+        kind: "fastcall",
+        pc: ins.pc,
+        ...(semantic?.kind === "fastcall" ? {
+          pairedCallPC: semantic.pairedCall?.pc,
+          continuationPC: semantic.fastSuccessContinuationPC,
+          fallbackStart: semantic.fallbackSpan?.start,
+          fallbackEnd: semantic.fallbackSpan?.end
+        } : {})
+      });
     } else if (ins.target !== undefined) {
       statements.push({
         kind: "condjump",
@@ -213,11 +291,45 @@ export function liftPrototypeToIR(proto: Prototype): IRPrototype {
     }
   }
 
+  const enrichedStatements = statements.map((statement): IRStmt => {
+    const facts = factsByPC.get(statement.pc);
+    const semanticInstruction = semanticByPC.get(statement.pc);
+    if (!facts && !semanticInstruction) return statement;
+    const registerFacts: IRRegisterFacts | undefined = facts ? {
+      uses: [...facts.uses],
+      definitions: [...facts.definitions],
+      liveBefore: [...facts.liveBefore],
+      liveAfter: [...facts.liveAfter],
+      openRefsBefore: [...facts.openRefsBefore],
+      openRefsAfter: [...facts.openRefsAfter],
+      reachingDefinitionsBefore: Object.fromEntries(
+        Object.entries(facts.reachingDefinitionsBefore).map(([register, definitions]) => [
+          register,
+          [...definitions]
+        ])
+      ),
+      safeReuseAfter: [...(analysis?.registerAnalysis?.safeReuseAfterPC[statement.pc] ?? [])]
+    } : undefined;
+    return {
+      ...statement,
+      ...(registerFacts ? { registerFacts } : {}),
+      ...(semanticInstruction ? { semanticInstruction } : {})
+    } as IRStmt;
+  });
+
   return {
     id: proto.id,
     name: proto.name ?? `proto_${proto.id}`,
     numParams: proto.numParams ?? 0,
     isVararg: Boolean(proto.isVararg),
-    statements
+    statements: enrichedStatements,
+    ...(analysis?.registerAnalysis ? {
+      registerAnalysis: {
+        blockLiveness: analysis.registerAnalysis.blockLiveness,
+        possiblyOpenRefsIn: analysis.registerAnalysis.possiblyOpenRefsIn,
+        possiblyOpenRefsOut: analysis.registerAnalysis.possiblyOpenRefsOut,
+        safeReuseAfterPC: analysis.registerAnalysis.safeReuseAfterPC
+      }
+    } : {})
   };
 }

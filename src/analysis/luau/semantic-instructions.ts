@@ -20,6 +20,9 @@ export interface SemanticInstruction {
   raw: Instruction;
   /** Raw CAPTURE words consumed by NEWCLOSURE/DUPCLOSURE, in VM order. */
   captures?: readonly Instruction[];
+  /** Whether the closure's complete capture sequence was validated. */
+  captureValidation?: "valid" | "invalid" | "incomplete" | "unknown";
+  fastcallValidation?: "valid" | "invalid" | "incomplete" | "unknown";
   /** Paired CALL and the post-CALL continuation are deliberately distinct. */
   pairedCall?: Instruction;
   fastSuccessContinuationPC?: number;
@@ -117,6 +120,9 @@ export function buildSemanticInstructions(
     if (CLOSURE_NAMES.has(instruction.name)) {
       const count = closureCaptureCount(instruction, prototype, byId);
       const captures: Instruction[] = [];
+      let captureValidation: "valid" | "invalid" | "incomplete" | "unknown" =
+        count === undefined ? "unknown" : "valid";
+
       if (count === undefined) {
         warnings.push({
           severity: "error",
@@ -125,15 +131,15 @@ export function buildSemanticInstructions(
         });
       } else {
         let cursor = instruction.pc + instruction.size;
+
         for (let index = 0; index < count; index++) {
           const descriptor = byPC.get(cursor);
-          if (
-            !descriptor ||
-            descriptor.name !== "CAPTURE" ||
-            descriptor.size !== 1 ||
-            descriptor.isCaptureSlot !== true ||
-            descriptor.captureOwnerPC !== instruction.pc
-          ) {
+
+          if (!descriptor) {
+            if (captureValidation !== "invalid") {
+              captureValidation = "incomplete";
+            }
+
             warnings.push({
               severity: "error",
               message: `Missing, non-CAPTURE, or mismatched capture descriptor ${index} for ${instruction.name} at PC ${instruction.pc}`,
@@ -141,19 +147,69 @@ export function buildSemanticInstructions(
             });
             break;
           }
+
+          if (
+            descriptor.name !== "CAPTURE" &&
+            descriptor.isCaptureSlot !== true
+          ) {
+            if (captureValidation !== "invalid") {
+              captureValidation = "incomplete";
+            }
+
+            warnings.push({
+              severity: "error",
+              message: `Missing, non-CAPTURE, or mismatched capture descriptor ${index} for ${instruction.name} at PC ${instruction.pc}`,
+              location: `proto_${prototype.id}:PC ${cursor}`
+            });
+            break;
+          }
+
+          if (
+            descriptor.name !== "CAPTURE" ||
+            descriptor.size !== 1 ||
+            descriptor.isCaptureSlot !== true ||
+            descriptor.captureOwnerPC !== instruction.pc
+          ) {
+            captureValidation = "invalid";
+
+            warnings.push({
+              severity: "error",
+              message: `Missing, non-CAPTURE, or mismatched capture descriptor ${index} for ${instruction.name} at PC ${instruction.pc}`,
+              location: `proto_${prototype.id}:PC ${cursor}`
+            });
+            break;
+          }
+
           consumed.add(descriptor.pc);
+
           const captureKind = descriptor.a;
           const source = descriptor.b;
-          const validKind = Number.isInteger(captureKind) && captureKind! >= 0 && captureKind! <= 2;
-          const validSource = Number.isInteger(source) && source! >= 0 &&
-            (captureKind === 2 ? source! < (prototype.numUpvals ?? 0) : source! < (prototype.maxStackSize ?? 0));
+          const validKind =
+            Number.isInteger(captureKind) &&
+            captureKind! >= 0 &&
+            captureKind! <= 2;
+
+          const validSource =
+            Number.isInteger(source) &&
+            source! >= 0 &&
+            (captureKind === 2
+              ? source! < (prototype.numUpvals ?? 0)
+              : source! < (prototype.maxStackSize ?? 0));
+
           if (!validKind || !validSource) {
+            captureValidation = "invalid";
+
             warnings.push({
               severity: "error",
               message: `Invalid CAPTURE kind/source at PC ${cursor}`,
               location: `proto_${prototype.id}:PC ${cursor}`
             });
-          } else if (instruction.name === "DUPCLOSURE" && captureKind === 1) {
+          } else if (
+            instruction.name === "DUPCLOSURE" &&
+            captureKind === 1
+          ) {
+            captureValidation = "invalid";
+
             warnings.push({
               severity: "error",
               message: `DUPCLOSURE at PC ${instruction.pc} cannot use LCT_REF capture at PC ${cursor}`,
@@ -162,16 +218,20 @@ export function buildSemanticInstructions(
           } else {
             captures.push(descriptor);
           }
+
           cursor += descriptor.size;
         }
       }
+
       output.push({
         kind: "closure",
         pc: instruction.pc,
         raw: instruction,
         captures,
+        captureValidation,
         topState: topStateFor(instruction)
       });
+
       continue;
     }
 
@@ -179,25 +239,114 @@ export function buildSemanticInstructions(
       const call = instruction.fastcallCallPC === undefined
         ? undefined
         : byPC.get(instruction.fastcallCallPC);
-      if (!call || call.name !== "CALL") {
+
+      let fastcallValidation: "valid" | "invalid" | "incomplete" | "unknown" =
+        "valid";
+
+      const diagnose = (message: string) => {
         warnings.push({
           severity: "error",
-          message: `Unpaired ${instruction.name} at PC ${instruction.pc}`,
+          message,
           location: `proto_${prototype.id}:PC ${instruction.pc}`
         });
-        output.push({ kind: "instruction", pc: instruction.pc, raw: instruction });
-        continue;
+      };
+
+      if (instruction.fastcallCallPC === undefined) {
+        fastcallValidation = "incomplete";
+        diagnose(`Unpaired ${instruction.name} at PC ${instruction.pc}: missing encoded CALL PC`);
+      } else if (!call) {
+        fastcallValidation = "incomplete";
+        diagnose(`Unpaired ${instruction.name} at PC ${instruction.pc}: paired CALL PC ${instruction.fastcallCallPC} is missing`);
+      } else if (call.name !== "CALL") {
+        fastcallValidation = "invalid";
+        diagnose(`Unpaired ${instruction.name} at PC ${instruction.pc}: encoded PC ${call.pc} points to ${call.name}, not CALL`);
       }
-      const continuation = instruction.fastcallContinuationPC ?? call.pc + call.size;
-      const fallbackStart = instruction.pc + instruction.size;
+
+      let fallbackStart = instruction.pc + instruction.size;
+      let continuation = call ? call.pc + call.size : undefined;
+
+      if (call && call.name === "CALL") {
+        let cursor = fallbackStart;
+
+        while (cursor < call.pc) {
+          const item = byPC.get(cursor);
+
+          if (!item) {
+            fastcallValidation = "incomplete";
+            diagnose(`Incomplete ${instruction.name} fallback span at PC ${cursor}`);
+            break;
+          }
+
+          if (
+            item.isCaptureSlot ||
+            !Number.isInteger(item.size) ||
+            item.size <= 0 ||
+            item.name === "CALL" ||
+            FASTCALL_NAMES.has(item.name) ||
+            (item.controlFlow !== undefined && item.controlFlow !== "next")
+          ) {
+            fastcallValidation = "invalid";
+            diagnose(`Invalid ${instruction.name} fallback instruction ${item.name} at PC ${item.pc}`);
+            break;
+          }
+
+          cursor += item.size;
+        }
+
+        if (cursor !== call.pc && fastcallValidation === "valid") {
+          fastcallValidation = "invalid";
+          diagnose(`Malformed ${instruction.name} fallback span before CALL at PC ${call.pc}`);
+        }
+
+        if (call.size <= 0 || !Number.isInteger(call.size)) {
+          fastcallValidation = "invalid";
+          diagnose(`Invalid fallback CALL size for ${instruction.name} at PC ${call.pc}`);
+        }
+
+        const encodedContinuation =
+          instruction.fastcallContinuationPC ?? instruction.target;
+
+        if (
+          encodedContinuation !== undefined &&
+          encodedContinuation !== call.pc + call.size
+        ) {
+          fastcallValidation = "invalid";
+          diagnose(`Invalid ${instruction.name} continuation at PC ${encodedContinuation}; expected PC ${call.pc + call.size}`);
+        }
+
+        continuation = encodedContinuation ?? call.pc + call.size;
+
+        const continuationExists = raw.some(
+          item => item.pc === continuation && !item.isCaptureSlot
+        );
+
+        if (!continuationExists) {
+          fastcallValidation = "invalid";
+          diagnose(`Invalid ${instruction.name} continuation target at PC ${continuation}`);
+        }
+
+        if (
+          instruction.target !== undefined &&
+          instruction.fastcallContinuationPC !== undefined &&
+          instruction.target !== instruction.fastcallContinuationPC
+        ) {
+          fastcallValidation = "invalid";
+          diagnose(`Mismatched ${instruction.name} target and continuation at PC ${instruction.pc}`);
+        }
+      }
+
       output.push({
         kind: "fastcall",
         pc: instruction.pc,
         raw: instruction,
         pairedCall: call,
         fastSuccessContinuationPC: continuation,
-        fallbackSpan: { start: fallbackStart, end: continuation }
+        fallbackSpan: call && continuation !== undefined
+          ? { start: fallbackStart, end: continuation }
+          : undefined,
+        fastcallValidation
       });
+
       continue;
     }
 

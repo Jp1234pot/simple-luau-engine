@@ -1,3 +1,7 @@
+import type { BasicBlock } from "../analysis/cfg";
+import type { RegisterAnalysisResult } from "../analysis/luau/register-analysis";
+import type { SemanticInstruction } from "../analysis/luau/semantic-instructions";
+
 export type Encoding = "ABC" | "AD" | "E" | "RAW";
 
 export type ControlFlowKind = "next" | "jump" | "conditional" | "return" | "skip" | "fastcall";
@@ -80,6 +84,14 @@ export interface FormatClassification {
   reasons: string[];
 }
 
+export interface PrototypeAnalysis {
+  prototypeId: number;
+  blocks: BasicBlock[];
+  semanticInstructions?: SemanticInstruction[];
+  registerAnalysis?: RegisterAnalysisResult;
+  diagnostics: AnalysisWarning[];
+}
+
 export interface AnalysisResult {
   format: string;
   version?: number;
@@ -88,6 +100,8 @@ export interface AnalysisResult {
   pseudocode: string;
   warnings: AnalysisWarning[];
   confidence: number;
+  /** Per-prototype CFG, semantic bundles, and fixed-point register facts. */
+  prototypeAnalyses?: PrototypeAnalysis[];
 }
 
 export interface BinaryReaderLimits {

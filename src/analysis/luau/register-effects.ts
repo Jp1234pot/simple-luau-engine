@@ -160,7 +160,7 @@ export function getRegisterEffects(
     case "NOP": case "BREAK": case "COVERAGE": case "PREPVARARGS": case "CAPTURE":
     case "JUMP": case "JUMPBACK": case "JUMPX":
       return { ...EMPTY };
-    case "LOADNIL": return effect([], [fixed(a, a + Math.max(1, b))]);
+    case "LOADNIL": return effect([], [one(a)]);
     case "LOADB": case "LOADN": case "LOADK": case "GETGLOBAL": case "GETIMPORT":
     case "GETUPVAL": case "NEWTABLE": case "DUPTABLE": case "LOADKX":
     case "GETVARARGS":
