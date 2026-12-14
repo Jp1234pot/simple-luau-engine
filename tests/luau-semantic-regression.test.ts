@@ -174,6 +174,9 @@ describe("Luau semantic regression: closure captures and CFG boundaries", () => 
 
     const analysis = analyzeRegisters(root, buildCFG(root.instructions), result.instructions);
     expect(analysis.instructionFacts).toEqual([]);
+    expect(analysis.blockLiveness).toEqual({});
+    expect(analysis.possiblyOpenRefsIn).toEqual({});
+    expect(analysis.possiblyOpenRefsOut).toEqual({});
     expect(analysis.safeReuseAfterPC).toEqual({});
     expect(analysis.diagnostics.some((warning) =>
       /not semantically valid/.test(warning.message)
