@@ -118,7 +118,7 @@ function describeInput(value: unknown): string {
     return String(value);
   }
 
-  return \`<\${typeof value}>\`;
+  return `<${typeof value}>`;
 }
 
 function isSharedArrayBufferLike(
@@ -197,7 +197,7 @@ export function validatePositiveLimit(
   ) {
     throw new BinaryReaderError(
       "INVALID_CONFIGURATION",
-      \`Invalid configuration: \${name} must be a positive safe integer (received \${describeInput(value)})\`,
+      `Invalid configuration: ${name} must be a positive safe integer (received ${describeInput(value)})`,
       0,
       {
         details: { name, value },
@@ -296,7 +296,7 @@ function validateInitialBufferBounds(
   if (currentBufferLength < requiredEnd) {
     throw new BinaryReaderError(
       "INVALID_INPUT",
-      \`Invalid input: backing buffer shrank below original view bounds (required \${requiredEnd} bytes, actual \${currentBufferLength} bytes)\`,
+      `Invalid input: backing buffer shrank below original view bounds (required ${requiredEnd} bytes, actual ${currentBufferLength} bytes)`,
       0,
       {
         details: {
@@ -372,7 +372,7 @@ export class BinaryReader {
     if (tag !== "Uint8Array") {
       throw new BinaryReaderError(
         "INVALID_INPUT",
-        \`Invalid input: bytes must be a Uint8Array (received \${describeInput(tag)})\`,
+        `Invalid input: bytes must be a Uint8Array (received ${describeInput(tag)})`,
         0
       );
     }
@@ -455,7 +455,7 @@ export class BinaryReader {
     ) {
       throw new BinaryReaderError(
         "INVALID_CONFIGURATION",
-        \`Invalid configuration: maxVarIntBytes (\${this.maxVarIntBytes}) cannot exceed \${MAX_PERMITTED_VARINT_BYTES}\`,
+        `Invalid configuration: maxVarIntBytes (${this.maxVarIntBytes}) cannot exceed ${MAX_PERMITTED_VARINT_BYTES}`,
         0,
         {
           details: {
@@ -472,7 +472,7 @@ export class BinaryReader {
     ) {
       throw new BinaryReaderError(
         "INVALID_CONFIGURATION",
-        \`Invalid configuration: maxStringLength (\${this.maxStringLength}) cannot exceed maxReadLength (\${this.maxReadLength})\`,
+        `Invalid configuration: maxStringLength (${this.maxStringLength}) cannot exceed maxReadLength (${this.maxReadLength})`,
         0,
         {
           details: {
@@ -496,7 +496,7 @@ export class BinaryReader {
     if (initialByteLength > this.maxBytes) {
       throw new BinaryReaderError(
         "RESOURCE_LIMIT",
-        \`Resource limit exceeded: input size (\${initialByteLength} bytes) exceeds configured limit (\${this.maxBytes} bytes)\`,
+        `Resource limit exceeded: input size (${initialByteLength} bytes) exceeds configured limit (${this.maxBytes} bytes)`,
         0,
         {
           requestedLength: initialByteLength,
@@ -584,7 +584,7 @@ export class BinaryReader {
       ) {
         throw new BinaryReaderError(
           "INVALID_INPUT",
-          \`Invalid input: seek position out of range (\${describeInput(position)})\`,
+          `Invalid input: seek position out of range (${describeInput(position)})`,
           start,
           {
             details: {
@@ -716,7 +716,7 @@ export class BinaryReader {
 
           throw new BinaryReaderError(
             errorCode,
-            \`Invalid varint: encoded length exceeds \${this.maxVarIntBytes} byte(s) at offset \${start}\`,
+            `Invalid varint: encoded length exceeds ${this.maxVarIntBytes} byte(s) at offset ${start}`,
             start,
             {
               details: {
@@ -738,7 +738,7 @@ export class BinaryReader {
         ) {
           throw new BinaryReaderError(
             "INVALID_INPUT",
-            \`Invalid input: non-canonical varint encoding at offset \${start}\`,
+            `Invalid input: non-canonical varint encoding at offset ${start}`,
             start,
             {
               details: {
@@ -757,7 +757,7 @@ export class BinaryReader {
         ) {
           throw new BinaryReaderError(
             "INTEGER_OVERFLOW",
-            \`Integer overflow: varint exceeds Number.MAX_SAFE_INTEGER at offset \${start}\`,
+            `Integer overflow: varint exceeds Number.MAX_SAFE_INTEGER at offset ${start}`,
             start,
             {
               details: {
@@ -773,7 +773,7 @@ export class BinaryReader {
         if (!Number.isSafeInteger(next)) {
           throw new BinaryReaderError(
             "INTEGER_OVERFLOW",
-            \`Integer overflow: varint exceeds Number.MAX_SAFE_INTEGER at offset \${start}\`,
+            `Integer overflow: varint exceeds Number.MAX_SAFE_INTEGER at offset ${start}`,
             start,
             {
               details: {
@@ -794,7 +794,7 @@ export class BinaryReader {
 
       throw new BinaryReaderError(
         "INVALID_INPUT",
-        \`Invalid input: unterminated varint at offset \${start}\`,
+        `Invalid input: unterminated varint at offset ${start}`,
         start
       );
     } catch (err) {
@@ -818,7 +818,7 @@ export class BinaryReader {
 
       throw new BinaryReaderError(
         "INVALID_INPUT",
-        \`Invalid input: failed to read varint at offset \${start}\`,
+        `Invalid input: failed to read varint at offset ${start}`,
         start,
         {
           cause: err,
@@ -840,7 +840,7 @@ export class BinaryReader {
       ) {
         throw new BinaryReaderError(
           "INVALID_INPUT",
-          \`Invalid input: negative or non-integer byte count (\${describeInput(length)})\`,
+          `Invalid input: negative or non-integer byte count (${describeInput(length)})`,
           start,
           {
             details: { length },
@@ -851,7 +851,7 @@ export class BinaryReader {
       if (length > this.maxReadLength) {
         throw new BinaryReaderError(
           "RESOURCE_LIMIT",
-          \`Resource limit exceeded: read length (\${length} bytes) exceeds maxReadLength (\${this.maxReadLength} bytes)\`,
+          `Resource limit exceeded: read length (${length} bytes) exceeds maxReadLength (${this.maxReadLength} bytes)`,
           start,
           {
             requestedLength: length,
@@ -896,7 +896,7 @@ export class BinaryReader {
       ) {
         throw new BinaryReaderError(
           "INVALID_INPUT",
-          \`Invalid input: negative or non-integer string length (\${describeInput(length)})\`,
+          `Invalid input: negative or non-integer string length (${describeInput(length)})`,
           start,
           {
             details: { length },
@@ -907,7 +907,7 @@ export class BinaryReader {
       if (length > this.maxStringLength) {
         throw new BinaryReaderError(
           "RESOURCE_LIMIT",
-          \`Resource limit exceeded: string length (\${length} bytes) exceeds maxStringLength (\${this.maxStringLength} bytes)\`,
+          `Resource limit exceeded: string length (${length} bytes) exceeds maxStringLength (${this.maxStringLength} bytes)`,
           start,
           {
             requestedLength: length,
@@ -938,7 +938,7 @@ export class BinaryReader {
 
         throw new BinaryReaderError(
           "INVALID_INPUT",
-          \`Invalid input: malformed UTF-8 sequence at offset \${start}\`,
+          `Invalid input: malformed UTF-8 sequence at offset ${start}`,
           start,
           {
             cause: decodeErr,
@@ -968,7 +968,7 @@ export class BinaryReader {
 
     return new BinaryReaderError(
       "INVALID_INPUT",
-      \`Invalid input: unexpected buffer access error at offset \${errOffset}\`,
+      `Invalid input: unexpected buffer access error at offset ${errOffset}`,
       errOffset,
       {
         cause: err,
@@ -1025,7 +1025,7 @@ export class BinaryReader {
     ) {
       throw new BinaryReaderError(
         "INVALID_INPUT",
-        \`Invalid input: backing buffer shrank below required bounds (required \${requiredEnd} bytes, actual \${currentBufferLength} bytes)\`,
+        `Invalid input: backing buffer shrank below required bounds (required ${requiredEnd} bytes, actual ${currentBufferLength} bytes)`,
         errOffset,
         {
           details: {
@@ -1055,7 +1055,7 @@ export class BinaryReader {
     if (length > available) {
       throw new BinaryReaderError(
         "UNEXPECTED_EOF",
-        \`Unexpected EOF at offset \${this.offset} (needed \${length} byte(s), available \${available})\`,
+        `Unexpected EOF at offset ${this.offset} (needed ${length} byte(s), available ${available})`,
         errOffset,
         {
           requestedLength,
