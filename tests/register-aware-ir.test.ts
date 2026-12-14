@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Instruction, Prototype, PrototypeAnalysis } from "../src/core/types";
 import { buildCFG } from "../src/analysis/cfg";
 import { analyzeRegisters } from "../src/analysis/luau/register-analysis";
+import { getRegisterEffects } from "../src/analysis/luau/register-effects";
 import { buildSemanticInstructions } from "../src/analysis/luau/semantic-instructions";
 import { liftPrototypeToIR } from "../src/decompiler/lifter";
 
@@ -32,6 +33,12 @@ function makeAnalysis(proto: Prototype): PrototypeAnalysis {
 }
 
 describe("register-aware IR", () => {
+  it("models LOADNIL as defining only its A register", () => {
+    const effects = getRegisterEffects(ins("LOADNIL", 0, { a: 2, b: 7 }));
+
+    expect(effects.writes).toEqual([{ kind: "fixed", start: 2, end: 3 }]);
+  });
+
   it("attaches reaching definitions, liveness, and REF-capture lifetime facts", () => {
     const child: Prototype = {
       id: 1,
