@@ -326,6 +326,23 @@ describe("CFG boundary and topology", () => {
     )).toBe(true);
   });
 
+  it("rejects overlapping executable instruction ranges and preserves safe blocks", () => {
+    const result = buildCFGWithDiagnostics([
+      { ...instruction(0, "next"), size: 2 },
+      instruction(1, "return"),
+      instruction(2, "return")
+    ]);
+
+    expect(result.structurallyValid).toBe(false);
+    expect(result.diagnostics.some(item =>
+      item.severity === "error" &&
+      item.message.includes("Instruction at PC 1 overlaps the instruction at PC 0")
+    )).toBe(true);
+    expect(result.blocks.flatMap(block =>
+      block.instructions.map(item => item.pc)
+    )).toEqual([0, 2]);
+  });
+
   it("reports jumps into CAPTURE slots", () => {
     const result = buildCFGWithDiagnostics([
       instruction(0, "jump", 1),
