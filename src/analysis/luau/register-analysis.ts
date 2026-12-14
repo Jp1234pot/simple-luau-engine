@@ -528,14 +528,11 @@ export function analyzeRegisters(
   // liveness or reuse claims from incomplete capture/FASTCALL information.
   if (diagnostics.some((item) => item.severity === "error")) {
     return {
-      blockLiveness: Object.fromEntries(blocks.map((block) => [
-        block.id,
-        { liveIn: [], liveOut: [] }
-      ])),
+      blockLiveness: {},
       instructionFacts: [],
       defUse: [],
-      possiblyOpenRefsIn: Object.fromEntries(blocks.map((block) => [block.id, []])),
-      possiblyOpenRefsOut: Object.fromEntries(blocks.map((block) => [block.id, []])),
+      possiblyOpenRefsIn: {},
+      possiblyOpenRefsOut: {},
       safeReuseAfterPC: {},
       diagnostics,
       iterations: { liveness: 0, reachingDefinitions: 0, openRefs: 0 }
